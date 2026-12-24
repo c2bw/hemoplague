@@ -275,8 +275,9 @@ defmodule Hemoplague.Builder do
 
   defp unshared(output) do
     if output =~ ~r/no impl of `(Portable|Shareable)`/ do
-      "A resource contains something that threads cannot share, such as a `std.cell.Cell`. " <>
-        "Use the types of `std.sync` instead.\n\n"
+      "A resource contains something that threads cannot share, such as a `std.cell.Cell`, or " <>
+        "that is only borrowed, such as `[u8]`. Use the types of `std.sync` for the former, and " <>
+        "an owned type such as `Vec<u8>` for the latter.\n\n"
     else
       ""
     end

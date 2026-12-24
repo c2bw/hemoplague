@@ -15,3 +15,5 @@ pub fn f(x: Pair<u8>) -> u64 { 1 }
 pub fn g(x: u8) fails { One, Two } { if x == 1 { fail One { x } } else { fail Two { x } } }
 pub fn h(x: Twin) -> u64 { 1 }
 pub fn i(x: Vec<view str>) -> u64 { x.len() }
+pub fn j(x: [[[u8]]]) -> u64 { x.len() }
+pub fn k(mut x: [[u8]]) { x[0] = x[1] }

@@ -88,7 +88,9 @@ defmodule Hemoplague.CompileErrorSourceTest do
           "`unsupported.f` uses the generic type `unsupported.Pair`",
           "`unsupported.g` has several error types in `fails`",
           "`unsupported.h` uses `unsupported.Twin`, whose variants are not distinct atoms",
-          "`unsupported.i` takes a view inside another type. Use an owned type"
+          "`unsupported.i` takes a view inside another type. Use an owned type",
+          "`unsupported.j` takes a view inside another type. Use an owned type",
+          "`unsupported.k` changes its parameter `x`, which only works for resources"
         ] do
       assert error.description =~ reason
     end
@@ -97,6 +99,12 @@ defmodule Hemoplague.CompileErrorSourceTest do
   test "a resource that threads cannot share is refused" do
     error = compile_error("source: \"test/fixtures/bad/unshared.blood\"", "")
     assert error.description =~ "contains something that threads cannot share"
+  end
+
+  test "a resource cannot keep a borrowed argument" do
+    error = compile_error("source: \"test/fixtures/bad/kept_view.blood\"", "")
+    assert error.description =~ "only borrowed, such as `[u8]`"
+    assert error.description =~ "Portable"
   end
 
   test "an error in Blood code is reported at its place in the source" do

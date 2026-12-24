@@ -1,0 +1,48 @@
+/// Lists of binaries that are read without a copy.
+namespace views
+
+pub struct Buffer { priv bytes: Vec<u8> }
+
+fn push_all(mut out: Vec<u8>, bytes: [u8]) { for byte in bytes { out.push(byte) } }
+
+pub fn total(parts: [[u8]]) -> u64 {
+    let sum: u64 = 0
+    for part in parts { for byte in part { sum += byte.to_u64() } }
+    sum
+}
+pub fn sizes(parts: [[u8]]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for part in parts { out.push(part.len()) }
+    out
+}
+pub fn count(parts: [[u8]]) -> u64 { parts.len() }
+pub fn at(parts: [[u8]], i: u64) -> [u8] { parts[i] }
+pub fn same(parts: [[u8]]) -> [[u8]] { parts }
+pub fn zip(a: [[u8]], b: [[u8]], between: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for i in 0..a.len() {
+        let joined = a[i].to_vec()
+        push_all(mut joined, between)
+        push_all(mut joined, b[i])
+        out.push(move joined)
+    }
+    out
+}
+
+pub fn buffer() -> Buffer { Buffer { bytes: [] } }
+pub fn append(mut buffer: Buffer, parts: [[u8]]) -> u64 {
+    for part in parts { push_all(mut buffer.bytes, part) }
+    buffer.bytes.len()
+}
+pub fn starts_with(buffer: Buffer, parts: [[u8]]) -> bool {
+    let at: u64 = 0
+    for part in parts {
+        for byte in part {
+            if at >= buffer.bytes.len() || buffer.bytes[at] != byte { return false }
+            at += 1
+        }
+    }
+    true
+}
+/// Together with a type that comes from the VM.
+pub fn tagged(parts: [[u8]], move tag: beam.Term) -> (beam.Term, u64) { (tag, parts.len()) }

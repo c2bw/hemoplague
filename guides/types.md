@@ -11,6 +11,7 @@ The types of a function come from its Blood signature.
 | `Vec<u8>`, `[u8]` | a binary | `:binary` |
 | `std.bigint.BigInt` | an integer of any size | `:integer` |
 | `Vec<T>`, `[T]` | a list | `{:list, t}` |
+| `[[u8]]` | a list of binaries, [not copied](#what-is-copied) | `{:list, :binary}` |
 | `Map<K, V>` | a map | `{:map, k, v}` |
 | `(A, B)` | a tuple | `{:tuple, [a, b]}` |
 | `Option<T>` | `nil` or the value | `{:option, t}` |
@@ -282,7 +283,39 @@ iex> MyApp.Counter.finish(counter)
 
 ## What is copied
 
-A parameter of type `[u8]` is a read-only view of the original binary, without a copy. It is the fastest way to pass data. All other terms are converted: `Vec<u8>`, strings, lists and so on are built in Blood's memory for the call and freed after it. Results are copied into the heap of the process. A function may return a view, such as `view str` or `[T]`, to save a copy in Blood.
+A parameter of type `[u8]` is a read-only view of the original binary, without a copy. It is the fastest way to pass data. A parameter of type `[[u8]]` does the same for a list of any length: each element is a view of its binary. Only the list itself is walked, which takes about 30 ns for each element.
+
+```blood
+// native/columns.blood
+namespace columns
+
+/// Adds up the bytes of each column, without a copy of any.
+pub fn sums(columns: [[u8]]) -> Vec<u64> {
+    let sums: Vec<u64> = []
+    for column in columns {
+        let sum: u64 = 0
+        for byte in column { sum += byte.to_u64() }
+        sums.push(sum)
+    }
+    sums
+}
+```
+
+```elixir
+# lib/my_app/columns.ex
+defmodule MyApp.Columns do
+  use Hemoplague, source: "native/columns.blood"
+end
+```
+
+```elixir
+iex> MyApp.Columns.sums([<<1, 2, 3>>, <<>>, <<250, 10>>])
+[6, 0, 260]
+```
+
+`Vec<Vec<u8>>` copies each binary instead. Use it if your code changes them or keeps them in a resource. Views cannot be kept: the Blood compiler refuses a resource that contains one.
+
+All other terms are converted: `Vec<u8>`, strings, lists and so on are built in Blood's memory for the call and freed after it. Results are copied into the heap of the process. A function may return a view, such as `view str` or `[T]`, to save a copy in Blood.
 
 ## Floats
 
@@ -300,6 +333,6 @@ The build skips them and says why, or fails if a `native` names one:
 - generic functions, and methods such as `Point.norm` (a `native` can bind a method by name),
 - parameters or results that are functions, arrays of fixed size, generic structs, refined strings, or an `Option` in an `Option`,
 - `mut` parameters other than resources: return the changed value,
-- parameters with views inside other types, such as `Vec<view str>`: use `Vec<str>`,
+- parameters with views inside other types, such as `Vec<view str>`: use `Vec<str>`. Only `[[u8]]` is possible,
 - more than one type in `fails`: put them into one enum,
 - `needs { ... }`: see [what Blood code cannot do](safety.md#what-blood-code-cannot-do).

@@ -8,6 +8,8 @@ defmodule Hemoplague.Library do
 
   defstruct [:namespace, :functions, :types]
 
+  @binaries {:list_view, :binary_view}
+
   @doc """
   Reads the functions of the first of `namespaces` from the package in the workspace `work`.
 
@@ -75,6 +77,9 @@ defmodule Hemoplague.Library do
           match?({:resource, _}, owned) ->
             :ok
 
+          type == @binaries and parameter.mode == :read ->
+            :ok
+
           parameter.mode == :mut ->
             throw(
               {:unsupported,
@@ -88,8 +93,8 @@ defmodule Hemoplague.Library do
             :ok
         end
 
-        # Only a plain `[u8]` is passed without a copy.
-        type = if type == :binary_view, do: type, else: owned
+        # Only `[u8]` and `[[u8]]` are passed without a copy.
+        type = if type in [:binary_view, @binaries], do: type, else: owned
         %{name: parameter.name, mode: parameter.mode, type: type}
       end
 

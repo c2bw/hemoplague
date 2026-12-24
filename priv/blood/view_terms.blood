@@ -1,0 +1,18 @@
+// Views of the binaries in a list. They point to the memory of the VM and stay valid until the NIF
+// returns. C owns the slot that a view is read from: Blood does not know that a raw address borrows,
+// and would free a buffer of its own before it is read.
+
+fn dec_views(env: u64, term: u64) -> Vec<[u8]> needs { Nif, std.Unsafe } fails { BadTerm } {
+    let n = Nif.list_length(env, term)
+    if n < 0 { fail BadTerm {} }
+    let cells: Vec<u64> = Vec.filled<u64>(n.to_u64(), 0)
+    Nif.list_items(env, term, mut cells)
+    let out: Vec<[u8]> = Vec.with_capacity<[u8]>(cells.len())
+    for i in 0..cells.len() {
+        let slot = Nif.binary_view(env, cells[i])
+        if slot == 0 { fail BadTerm {} }
+        out.push(std.ffi.Ptr.from_raw<[u8]>(slot).read_at(0))
+    }
+    out
+}
+

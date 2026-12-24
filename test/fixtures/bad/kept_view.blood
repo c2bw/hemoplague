@@ -1,0 +1,6 @@
+namespace kept_view
+
+pub struct Handle { priv part: [u8] }
+
+pub fn make() -> Handle { Handle { part: b"abc" } }
+pub fn keep(mut handle: Handle, parts: [[u8]]) { handle.part = parts[0] }

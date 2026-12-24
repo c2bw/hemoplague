@@ -2,6 +2,11 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
+## 0.1.1 (2026-12-24)
+
+- Parameters of type `[[u8]]` take a list of binaries without copying them. Until now only a `[u8]` was borrowed, and `[[u8]]` was refused.
+- The error for a resource that contains a borrowed view, such as `[u8]`, says so.
+
 ## 0.1.0 (2026-12-24)
 
 First version, for Blood 0.0.22 on Linux and macOS on Apple silicon.

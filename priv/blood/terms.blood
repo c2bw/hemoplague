@@ -21,6 +21,7 @@ extern service Nif {
     fn make_binary(env: u64, data: [u8]) -> u64 = "hp_term_make_binary";
     fn list_length(env: u64, term: u64) -> i64 = "hp_term_list_length";
     fn list_items(env: u64, term: u64, mut out: [u64]) = "hp_term_list_items";
+    fn binary_view(env: u64, term: u64) -> u64 = "hp_term_binary_view";
     fn make_list(env: u64, items: [u64]) -> u64 = "hp_term_make_list";
     fn get_tuple(env: u64, term: u64, mut out: [u64]) -> i32 = "hp_term_get_tuple";
     fn make_tuple(env: u64, items: [u64]) -> u64 = "hp_term_make_tuple";

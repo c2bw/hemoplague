@@ -473,6 +473,18 @@ void hp_term_list_items(uint64_t env, uint64_t term, uint64_t *out, size_t count
         out[i] = head;
 }
 
+/* The address of a {pointer, length} pair, valid until the next call on this thread, or 0. */
+uint64_t hp_term_binary_view(uint64_t env, uint64_t term)
+{
+    static _Thread_local struct { const uint8_t *data; size_t size; } view;
+    ErlNifBinary binary;
+    if (!enif_inspect_binary(HP_ENV, term, &binary))
+        return 0;
+    view.data = binary.size > 0 ? binary.data : (const uint8_t *)&view;
+    view.size = binary.size;
+    return (uint64_t)(uintptr_t)&view;
+}
+
 uint64_t hp_term_make_list(uint64_t env, const uint64_t *items, size_t count)
 {
     ERL_NIF_TERM list = enif_make_list(HP_ENV, 0);

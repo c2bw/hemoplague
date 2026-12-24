@@ -58,6 +58,8 @@ Only the two exception modules are used at runtime.
 
 **C talks to the NIF API, and generated Blood walks the types.** Only C touches `enif_*` functions and pointers, in two headers of fixed helpers. A function of scalars and `[u8]` is called directly, with its real C types. For other types, generated Blood code builds and reads the values, and calls the helpers for each term. Blood's layout of structs and enums is therefore never guessed in C, and the Blood compiler checks every conversion.
 
+**Views in a list are read from a slot in C.** Blood accepts `[u8]` from C, but not `[[u8]]`. For the latter, C writes the address and size of one binary at a time to a slot of the thread, and generated Blood reads it as a `[u8]` through `std.ffi.Ptr`. This relies on the layout of a slice, which Blood documents for `[[u8]]` as that of `struct iovec`. C has to own the slot: Blood does not know that a raw address borrows, and frees a buffer of its own before it is read.
+
 **Signatures come from the compiler.** We ask it once per change of a source and keep the answer in `_build`. Parsing Blood ourselves would mean to follow a language that changes with every release.
 
 **Resources live in `Shared` cells.** Blood hides the pointers of its values, so something on its side must own them. One slot for each value would limit a library to 65,536 resources. Instead, a slot holds a `std.SlotMap` of `std.sync.Shared` cells, and the resource in the VM knows its key. A read takes a share of the cell, which costs an atomic increment, and then works without any table. A call with `mut` or `move` takes the value out and may put it back. No user code runs while a table is in use, so a trap cannot block one. There are 32 tables for each type to keep threads apart.

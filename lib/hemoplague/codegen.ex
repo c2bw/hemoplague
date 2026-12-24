@@ -77,6 +77,11 @@ defmodule Hemoplague.Codegen do
       terms?: terms != [] or Enum.any?(natives, &(&1.schedule == :thread)),
       integers?: :integer in used or :value in used,
       values?: :value in used,
+      views?:
+        Enum.any?(
+          for(n <- natives, p <- n.parameters, do: p.type),
+          &(&1 == {:list_view, :binary_view})
+        ),
       beam?: needs != [] or Enum.any?([:pid, :term, :value, :iodata], &(&1 in used)),
       senders: index(senders),
       decoders: index(Enum.filter(decoders, &helper?/1)),
@@ -121,6 +126,7 @@ defmodule Hemoplague.Codegen do
             {"terms", plan.terms?},
             {"integer_terms", plan.integers?},
             {"beam_terms", plan.beam?},
+            {"view_terms", plan.views?},
             {"value_terms", plan.values?}
           ] do
         File.read!(Application.app_dir(:hemoplague, "priv/blood/#{file}.blood"))
@@ -547,6 +553,9 @@ defmodule Hemoplague.Codegen do
     """
   end
 
+  # In view_terms.blood.
+  defp decoder({:list_view, :binary_view}, _, _), do: ""
+
   defp decoder(type, index, plan) do
     """
     fn dec#{index}(env: u64, term: u64) -> #{Type.blood(type)} needs { #{services(plan)} } fails { BadTerm } {
@@ -662,6 +671,8 @@ defmodule Hemoplague.Codegen do
   # Only after a scanner has accepted the term and C has locked the resource.
   defp decode({:resource, name}, term, plan),
     do: "take#{plan.resources[name]}(Nif.resource(env, #{term}, #{plan.resources[name]}))"
+
+  defp decode({:list_view, :binary_view}, term, _), do: "dec_views(env, #{term})?"
 
   defp decode(type, term, plan) do
     if helper?(type),
@@ -1040,9 +1051,10 @@ defmodule Hemoplague.Codegen do
   defp nested?({:resource, _}, _), do: false
   defp nested?(type, plan), do: Type.resource?(type, plan.types)
 
-  # Only code that holds `std.Unsafe` can make a `beam.Pid`. That is never the user's: Blood refuses
+  # Only code that holds `std.Unsafe` can make a `beam.Pid`, or a view from an address. That is never the user's: Blood refuses
   # it to a package without `ffi`, even below this.
   defp services(%{beam?: true}), do: "Nif, std.Unsafe"
+  defp services(%{views?: true}), do: "Nif, std.Unsafe"
   defp services(_), do: "Nif"
 
   defp layer(:vm, _), do: "Vm(env)"
