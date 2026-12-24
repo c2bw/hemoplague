@@ -138,7 +138,7 @@ defmodule Hemoplague.CompileErrorAccessTest do
     for {file, native, message} <- [
           {"clock", "native :now", "std.sys.Clock"},
           {"unsafe", "native :peek", "cannot provide `std.Unsafe`"},
-          {"libc", "native :stop", "ffi"}
+          {"libc", "native :stop", ~r"ffi"i}
         ] do
       error = compile_error("source: \"test/fixtures/bad/#{file}.blood\"", native)
       assert error.file == "test/fixtures/bad/#{file}.blood"

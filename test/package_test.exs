@@ -102,7 +102,7 @@ defmodule Hemoplague.PackageTest do
 
     for {field, message} <- [
           {"caps: [.Clock]", "requires capability .Clock, not granted"},
-          {"ffi: .Some { value: Ffi { symbols: [\"getpid\"] } }", "ffi"}
+          {"ffi: .Some { value: Ffi { symbols: [\"getpid\"] } }", ~r"ffi"i}
         ] do
       write!(root, %{
         "c/package.blood" => "Package {\n    name: \"c\"\n    #{field}\n}\n",
