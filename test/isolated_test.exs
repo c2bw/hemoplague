@@ -124,9 +124,21 @@ defmodule Hemoplague.IsolatedTest do
     {output, status} =
       vm("""
       alias Hemoplague.Test.Store
-      for _ <- 1..70_000 do
-        store = Store.new()
-        %Hemoplague.TrapError{} = catch_error.(fn -> Store.at(store, 0) end)
+      # Says how far it came if it is slow or stuck: done rounds and their milliseconds.
+      {:ok, log} = Agent.start(fn -> [] end)
+      spawn(fn ->
+        Process.sleep(45_000)
+        IO.write("stopped after rounds of " <> inspect(Agent.get(log, & &1), charlists: :as_lists))
+        System.halt(1)
+      end)
+      for _ <- 1..70 do
+        {time, _} = :timer.tc(fn ->
+          for _ <- 1..1000 do
+            store = Store.new()
+            %Hemoplague.TrapError{} = catch_error.(fn -> Store.at(store, 0) end)
+          end
+        end)
+        Agent.update(log, &[div(time, 1000) | &1])
       end
       IO.write(Store.total(Store.new()))
       """)
@@ -188,7 +200,8 @@ defmodule Hemoplague.IsolatedTest do
 
     assert status == 0
     assert output =~ "the native library of Hemoplague.Test.Calc could not be loaded. load_failed"
-    assert output =~ "cannot open shared object file"
+    # The words of the system, on Linux and on macOS.
+    assert output =~ ~r/cannot open shared object file|dlopen\(/
   end
 
   defp vm(code, ebin \\ @ebin) do

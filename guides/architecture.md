@@ -48,7 +48,7 @@ Only the two exception modules are used at runtime.
 | Permissions | A package without `ffi` cannot use C, `std.Unsafe` or a system service. |
 | Metadata | `blood show --json --sig --docs 'math.*'` lists signatures, fields, variants and docs. It takes about two seconds for any source, as the compiler analyses its standard library each time. |
 | Reproducibility | The same input gives the same bytes, in any directory. |
-| Cross-compilation | `--target` exists for Linux, macOS and others. Not used yet. |
+| Cross-compilation | `--target` exists for Linux, macOS and others. Used for Linux. |
 
 ## Decisions
 
@@ -88,7 +88,7 @@ Only the two exception modules are used at runtime.
 
 **Precompiled libraries carry their signatures.** Without the Blood compiler nobody can ask about the source, so an artifact holds the answer beside the library. The digest of the source decides whether it may be used, which makes a stale one impossible instead of unlikely.
 
-**macOS.** The linker has no `nodelete`, so the library opens itself once more when it loads and never closes that handle. This and the flags for the linker are written from documentation and have not run on a Mac yet.
+**macOS.** The linker has no `nodelete`, so the library opens itself once more when it loads and never closes that handle. The tests in CI load and call such libraries. They do not cover unloading on macOS, as that test reads `/proc`.
 
 **Exact Blood versions.** The trap functions and the command line are not stable, and a wrong guess about either would be unsafe.
 
@@ -96,6 +96,6 @@ Only the two exception modules are used at runtime.
 
 In the order that seems most useful:
 
-1. Running the tests on macOS and on Linux with arm64.
+1. Traps on macOS: 70,000 of them take under a second on Linux and more than a minute there.
 2. More than 65,536 resources in a library.
 3. Running code in a separate process.

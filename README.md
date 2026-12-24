@@ -97,10 +97,10 @@ Experimental. Blood calls itself an early pre-alpha that changes without backwar
 | | Supported |
 | --- | --- |
 | Blood | 0.0.22 |
-| System | Linux with glibc on x86-64. Linux on arm64 and macOS on Apple silicon are implemented but **not tested**. |
+| System | Linux with glibc on x86-64 and arm64. macOS on Apple silicon works, except that tens of thousands of traps are very slow or hang. We are looking into it. |
 | Elixir | 1.17 or later. Tested: 1.17 and 1.18 with OTP 27, 1.20 with OTP 29 |
 
-Libraries for Alpine Linux and for arm64 can be [built elsewhere](guides/precompiled.md#building-for-another-system). Those for Alpine are tested, those for arm64 only link. Windows and Intel Macs are not supported.
+Libraries for Alpine Linux and for arm64 can be [built elsewhere](guides/precompiled.md#building-for-another-system). We ran those for Alpine. Those for arm64 we only linked, and tested builds made on arm64 itself. Windows and Intel Macs are not supported.
 
 **A NIF can still crash the VM.** Deep recursion that exhausts the stack does, and so would a bug in Blood itself. Read the [safety guide](guides/safety.md) first.
 
