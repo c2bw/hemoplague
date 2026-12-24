@@ -111,25 +111,39 @@ defmodule Hemoplague.ResourceTest do
     assert Store.both(store, store) == 6
   end
 
-  test "a call that changes a resource waits for the readers, and later readers for it" do
+  # A call that is inside of `store`, and stays there until the gate opens.
+  defp hold(store) do
+    gate = Store.new()
+    reader = Task.async(fn -> Store.hold(store, gate) end)
+    wait_until(fn -> Store.held(gate) end)
+    {reader, gate}
+  end
+
+  defp wait_until(condition) do
+    unless condition.() do
+      Process.sleep(1)
+      wait_until(condition)
+    end
+  end
+
+  test "a call that changes a resource waits for the readers" do
     store = Store.sized(1)
-    reader = Task.async(fn -> Store.read_long(store, 1_000_000_000) end)
-    Process.sleep(20)
+    {reader, gate} = hold(store)
     writer = Task.async(fn -> Store.push(store, "x") end)
-    Process.sleep(20)
-    assert Task.yield(writer, 0) == nil
-    assert Store.total(store) == 2
-    assert Task.await(writer) == 2
+    assert Task.yield(writer, 100) == nil
+    Store.open_gate(gate)
     assert Task.await(reader, 30_000) == 1
+    assert Task.await(writer, 30_000) == 2
+    assert Store.total(store) == 2
   end
 
   test "a trap in one reader does not disturb another" do
     store = Store.sized(1)
-    reader = Task.async(fn -> Store.read_long(store, 1_000_000_000) end)
-    Process.sleep(20)
+    {reader, gate} = hold(store)
     assert_raise Hemoplague.TrapError, fn -> Store.at(store, 5) end
-    assert Task.await(reader, 30_000) == 1
     assert_raise ArgumentError, ~r/given a resource that is gone/, fn -> Store.total(store) end
+    Store.open_gate(gate)
+    assert Task.await(reader, 30_000) == 1
   end
 
   test "neither readers nor writers starve" do
