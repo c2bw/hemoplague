@@ -102,6 +102,8 @@ Experimental. Blood calls itself an early pre-alpha that changes without backwar
 
 Libraries for Alpine Linux and for arm64 can be [built elsewhere](guides/precompiled.md#building-for-another-system). We ran those for Alpine. Those for arm64 we only linked, and tested builds made on arm64 itself. Windows and Intel Macs are not supported.
 
+**Other versions of Blood are refused**, as a changed compiler could make a library that compiles and then crashes. A daily CI job runs all tests with the newest release of Blood, so support for a version that passes can follow quickly. `config :hemoplague, allow_untested_blood: true` skips the check, at your own risk.
+
 **A NIF can still crash the VM.** Deep recursion that exhausts the stack does, and so would a bug in Blood itself. Read the [safety guide](guides/safety.md) first.
 
 ## Installation

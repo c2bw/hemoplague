@@ -33,6 +33,8 @@ For each release:
 
 4. Add `hemoplague.checksums.json` and your Blood sources to `:files` of the package, and publish it to Hex.
 
+5. Include the licence of Blood. Its runtime is part of every library, and the MIT license asks for its [notice](https://github.com/anomalyco/blood/blob/dev/LICENSE) in all copies. Parts of Blood's standard library have [notices of their own](https://github.com/anomalyco/blood/blob/dev/THIRD-PARTY-NOTICES.md).
+
 A library runs on Erlang/OTP 27 and later, whichever version it was built with. Build on the **oldest glibc** that you support: a library does not run on an older one.
 
 ### Building for another system

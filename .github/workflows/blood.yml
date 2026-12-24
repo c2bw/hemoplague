@@ -1,0 +1,73 @@
+# Runs all tests with the newest release of Blood, once a day. If this fails, Blood has changed in a
+# way that Hemoplague must follow. If it passes, run tools/blood_version.sh to support that version.
+name: New Blood
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version of Blood, such as 0.0.23. The newest one if empty.'
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+      new: ${{ steps.find.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            VERSION=$(gh api repos/anomalyco/blood/releases/latest --jq .tag_name)
+            VERSION=${VERSION#v}
+          fi
+          echo "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'
+          if grep -F "@supported_blood" lib/hemoplague/toolchain.ex | grep -qF "\"$VERSION\""; then
+            new=false
+          else
+            new=true
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "Blood $VERSION, not supported yet: $new" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    env:
+      BLOOD_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        if: runner.os == 'Linux'
+        with:
+          otp-version: '29'
+          elixir-version: '1.20'
+      - name: Install Elixir
+        if: runner.os == 'macOS'
+        run: |
+          brew install elixir
+          mix local.hex --force
+      - name: Install Blood
+        run: |
+          curl -fsSLO "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          sh install.sh --version "$BLOOD_VERSION"
+          rm install.sh
+      - run: tools/blood_version.sh "$BLOOD_VERSION"
+      - run: mix deps.get --check-locked
+      - run: mix hemoplague.doctor
+      - run: mix test --warnings-as-errors
