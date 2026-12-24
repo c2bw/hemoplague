@@ -4,6 +4,8 @@ A package that uses Hemoplague normally needs Blood and a C compiler on the mach
 
 ## For authors
 
+[hemoplague_example](https://github.com/c2bw/hemoplague_example) is a small package that does all of this, with workflows for GitHub that you can copy.
+
 Name the address where the files will be:
 
 ```text

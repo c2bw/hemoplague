@@ -119,10 +119,10 @@ You need, on the machine that compiles:
 
 2. Clang 16 or later, which Blood uses, and the headers of Erlang (`erlang-dev` on Debian and Ubuntu).
 
-Hemoplague is not on Hex yet. Add it as a path or Git dependency:
+Add Hemoplague to the dependencies in `mix.exs`:
 
 ```text
-{:hemoplague, path: "../hemoplague"}
+{:hemoplague, "~> 0.1.0"}
 ```
 
 Then check the machine:

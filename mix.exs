@@ -38,7 +38,11 @@ defmodule Hemoplague.MixProject do
   defp package do
     [
       licenses: ["MIT"],
-      links: %{"GitHub" => @source_url, "Blood" => "https://blood-lang.org"},
+      links: %{
+        "GitHub" => @source_url,
+        "Changelog" => "#{@source_url}/blob/main/CHANGELOG.md",
+        "Blood" => "https://blood-lang.org"
+      },
       files:
         ~w(lib priv/blood priv/include guides .formatter.exs mix.exs README.md CHANGELOG.md LICENSE)
     ]

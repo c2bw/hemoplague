@@ -2,7 +2,7 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-24)
 
 First version, for Blood 0.0.22 on Linux and macOS on Apple silicon.
 
