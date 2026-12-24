@@ -47,5 +47,6 @@ jobs:
         if: matrix.elixir == '1.20'
       - run: mix hemoplague.doctor
       - run: mix test --warnings-as-errors
+      - run: cat tmp/traps.txt
       - run: mix docs --warnings-as-errors
         if: matrix.elixir == '1.20'

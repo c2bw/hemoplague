@@ -96,6 +96,5 @@ Only the two exception modules are used at runtime.
 
 In the order that seems most useful:
 
-1. Traps on macOS: 70,000 of them take under a second on Linux and more than a minute there.
-2. More than 65,536 resources in a library.
-3. Running code in a separate process.
+1. More than 65,536 resources in a library.
+2. Running code in a separate process.

@@ -4,7 +4,7 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 
 ## 0.1.0 (unreleased)
 
-First version, for Blood 0.0.22 on Linux and, with an open problem after many traps, macOS on Apple silicon.
+First version, for Blood 0.0.22 on Linux and macOS on Apple silicon.
 
 - `use Hemoplague` builds NIFs from Blood sources during `mix compile`, and binds every public function with its documentation and typespec. `native` selects, renames and schedules functions.
 - `beam.Pid`, `beam.Term`, `beam.Iodata` and integers of any size.
