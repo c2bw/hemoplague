@@ -1,0 +1,54 @@
+namespace vm
+
+pub struct NotFound { key: str }
+pub enum Problem { Missing(NotFound), Empty }
+pub enum Scalar { Whole(i64), Real(f64), Text(str), Many(Vec<i64>) }
+pub enum Event { Progress(u64), Done { total: u64 }, Ratio(f64) }
+
+pub service Events { fn send(to: beam.Pid, message: Event) -> bool }
+
+/// Holds a term.
+pub struct Cell { priv term: beam.Term }
+
+pub fn same_pid(pid: beam.Pid) -> beam.Pid { pid }
+pub fn pids(xs: Vec<beam.Pid>) -> Map<beam.Pid, u64> {
+    let out = Map.new<beam.Pid, u64>()
+    for x in xs { out.insert(x, (out.get(x) ?? 0) + 1) }
+    out
+}
+pub fn same_term(move term: beam.Term) -> beam.Term { term }
+pub fn cell(move term: beam.Term) -> Cell { Cell { term: move term } }
+pub fn cell_term(cell: Cell) -> view beam.Term { cell.term }
+pub fn bytes(move data: beam.Iodata) -> Vec<u8> { let beam.Iodata { data: bytes } = move data; bytes }
+pub fn same_scalar(move x: Scalar) -> Scalar { x }
+pub fn square(x: std.bigint.BigInt) -> std.bigint.BigInt { x.mul(x) }
+pub fn same_integer(move x: std.bigint.BigInt) -> std.bigint.BigInt { x }
+
+pub fn count(to: beam.Pid, n: u64) -> u64 needs { Events } {
+    for i in 0..n { if !Events.send(to, .Progress(i)) { return i } }
+    let _ = Events.send(to, .Done { total: n })
+    n
+}
+pub fn ratio(to: beam.Pid, a: f64, b: f64) -> bool needs { Events } { Events.send(to, .Ratio(a / b)) }
+
+pub fn find(key: str) -> u64 fails { NotFound } {
+    if key == "a" { return 1 }
+    fail NotFound { key: key.clone() }
+}
+pub fn check(key: str) -> () fails { Problem } {
+    if key == "" { fail Problem.Empty }
+}
+
+/// Runs until nobody wants the result.
+pub fn wait(to: beam.Pid) -> u64 needs { beam.Vm, Events } {
+    let _ = Events.send(to, .Progress(0))
+    let n: u64 = 0
+    while !beam.Vm.cancelled() { n = (n + 1) % 1000 }
+    let _ = Events.send(to, .Done { total: 1 })
+    n
+}
+pub fn total(data: [u8]) -> u64 {
+    let sum: u64 = 0
+    for x in data { sum += x.to_u64() }
+    sum
+}

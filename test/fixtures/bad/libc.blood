@@ -1,0 +1,5 @@
+namespace bad
+
+extern service C { fn abort() = "abort"; }
+
+pub fn stop() -> u64 { provide { C } { C.abort() }; 1 }

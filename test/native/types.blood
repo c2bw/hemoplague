@@ -1,0 +1,21 @@
+namespace types
+
+pub fn i8(a: i8) -> i8 { a }
+pub fn i16(a: i16) -> i16 { a }
+pub fn i32(a: i32) -> i32 { a }
+pub fn i64(a: i64) -> i64 { a }
+pub fn u8(a: u8) -> u8 { a }
+pub fn u16(a: u16) -> u16 { a }
+pub fn u32(a: u32) -> u32 { a }
+pub fn u64(a: u64) -> u64 { a }
+pub fn f32(a: f32) -> f32 { a }
+pub fn f64(a: f64) -> f64 { a }
+pub fn negate(a: bool) -> bool { !a }
+
+// One argument of every type, to catch arguments that land in the wrong place.
+pub fn mixed(a: i8, b: u8, c: i16, d: u16, e: i32, f: u32, g: i64, h: u64, i: f32, j: f64, k: bool, l: [u8]) -> f64 {
+    let sum = a.to_i64() + b.to_i64() * 2 + c.to_i64() * 3 + d.to_i64() * 4 + e.to_i64() * 5 + f.to_i64() * 6 + g * 7 + h.to_i64() * 8
+    let floats = i.to_f64() * 9.0 + j * 10.0
+    let rest = if k { l.len.to_i64() * 11 } else { 0 }
+    (sum + rest).to_f64() + floats
+}

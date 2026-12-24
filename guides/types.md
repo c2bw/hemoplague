@@ -1,0 +1,252 @@
+# Types
+
+The types of a function come from its Blood signature.
+
+| Blood | Elixir | In a declaration |
+| --- | --- | --- |
+| `i8` ... `i64`, `u8` ... `u64` | an integer within the range | `:i8` ... `:u64` |
+| `f64`, `f32` | a float | `:f64`, `:f32` |
+| `bool` | a boolean | `:bool` |
+| `str` | a string of valid UTF-8 | `:string` |
+| `Vec<u8>`, `[u8]` | a binary | `:binary` |
+| `std.bigint.BigInt` | an integer of any size | `:integer` |
+| `Vec<T>`, `[T]` | a list | `{:list, t}` |
+| `Map<K, V>` | a map | `{:map, k, v}` |
+| `(A, B)` | a tuple | `{:tuple, [a, b]}` |
+| `Option<T>` | `nil` or the value | `{:option, t}` |
+| a struct with public fields | a map with atom keys, or an Elixir struct | `"namespace.Name"` |
+| a struct without fields | an atom | `"namespace.Name"` |
+| a struct with private fields | a [resource](#resources) | `"namespace.Name"` |
+| an enum | an atom, or a tuple that starts with one | `"namespace.Name"` |
+| a refined number, `u8 where self <= 100` | a number that fulfils the condition | `"namespace.Name"` |
+| `Result<T, E>`, `fails { E }` | `{:ok, value}` or `{:error, reason}`, for results | `{:result, t, e}` |
+| `()` | `:ok`, for results | `:ok` |
+| `beam.Pid` | the pid of a process on the same node | `:pid` |
+| `beam.Term` | any term | `:term` |
+| `beam.Iodata` | iodata; a binary, for results | `:iodata` |
+
+There are no conversions. An integer out of range, an integer for a float, `nil` for a boolean, a map with a key too many: each raises `ArgumentError`, before your Blood code runs.
+
+## An example
+
+```blood
+// native/shapes.blood
+namespace shapes
+
+pub struct Point { x: f64, y: f64 }
+
+pub enum Shape {
+    Empty,
+    Circle(Point, f64),
+    Polygon { points: Vec<Point> },
+}
+
+pub enum Problem { NoArea, TooFewPoints { needed: u64 } }
+
+/// The area of a shape.
+pub fn area(shape: Shape) -> f64 fails { Problem } {
+    match shape {
+        .Empty => fail Problem.NoArea,
+        .Circle(_, radius) => 3.0 * radius * radius,
+        .Polygon { points } => {
+            if points.len() < 3 { fail Problem.TooFewPoints { needed: 3 } }
+            let twice = 0.0
+            for i in 0..points.len() {
+                let a = points[i]
+                let b = points[(i + 1) % points.len()]
+                twice += a.x * b.y - b.x * a.y
+            }
+            twice.abs() / 2.0
+        }
+    }
+}
+
+pub fn center(points: Vec<Point>) -> Option<Point> {
+    if points.is_empty() { return .None }
+    let x = 0.0
+    let y = 0.0
+    for p in points { x += p.x; y += p.y }
+    let n = points.len().to_f64()
+    .Some(Point { x: x / n, y: y / n })
+}
+```
+
+```elixir
+# lib/my_app/shapes.ex
+defmodule MyApp.Point do
+  defstruct [:x, :y]
+end
+
+defmodule MyApp.Shapes do
+  use Hemoplague, source: "native/shapes.blood", structs: %{"shapes.Point" => MyApp.Point}
+end
+```
+
+```elixir
+iex> MyApp.Shapes.area({:circle, %MyApp.Point{x: 0.0, y: 0.0}, 2.0})
+{:ok, 12.0}
+iex> MyApp.Shapes.area(:empty)
+{:error, :no_area}
+iex> MyApp.Shapes.area({:polygon, %{points: []}})
+{:error, {:too_few_points, %{needed: 3}}}
+iex> MyApp.Shapes.center([%MyApp.Point{x: 0.0, y: 1.0}, %MyApp.Point{x: 2.0, y: 1.0}])
+%MyApp.Point{x: 1.0, y: 1.0}
+iex> MyApp.Shapes.center([])
+nil
+```
+
+Names of variants become snake case: `TooFewPoints` is `:too_few_points`. Values without a name follow in a tuple, those with names are in a map. An enum with one variant is therefore a record: `enum User { User(str, u64) }` is `{:user, "ada", 36}`.
+
+## Enums without tags
+
+With the option `:untagged`, Elixir sees only the value of a variant. Each variant must have exactly one. The first that fits is taken.
+
+```blood
+// native/scalar.blood
+namespace scalar
+
+pub enum Scalar { Whole(i64), Real(f64), Text(str) }
+
+pub fn show(x: Scalar) -> str {
+    match x {
+        .Whole(n) => "whole $n",
+        .Real(_) => "real",
+        .Text(s) => "text $s",
+    }
+}
+```
+
+```elixir
+# lib/my_app/scalar.ex
+defmodule MyApp.Scalar do
+  use Hemoplague, source: "native/scalar.blood", untagged: ["scalar.Scalar"]
+end
+```
+
+```elixir
+iex> MyApp.Scalar.show(7)
+"whole 7"
+iex> MyApp.Scalar.show("x")
+"text x"
+```
+
+## Raising errors
+
+`raise: true` makes a native return the value alone and raise the error. If the error is an Elixir exception, it is raised as such.
+
+```elixir
+# lib/my_app/accounts.ex
+defmodule MyApp.NoFunds do
+  defexception [:missing]
+  def message(error), do: "#{error.missing} missing"
+end
+
+defmodule MyApp.Accounts do
+  use Hemoplague, structs: %{"accounts.NoFunds" => MyApp.NoFunds}
+
+  ~B"""
+  pub struct NoFunds { missing: u64 }
+
+  pub fn withdraw(balance: u64, amount: u64) -> u64 fails { NoFunds } {
+      if amount > balance { fail NoFunds { missing: amount - balance } }
+      balance - amount
+  }
+  """
+
+  native :withdraw
+  native :withdraw!, function: "withdraw", raise: true
+end
+```
+
+```elixir
+iex> MyApp.Accounts.withdraw!(10, 4)
+6
+iex> MyApp.Accounts.withdraw(10, 15)
+{:error, %MyApp.NoFunds{missing: 5}}
+iex> MyApp.Accounts.withdraw!(10, 15)
+** (MyApp.NoFunds) 5 missing
+```
+
+Any other error is raised as an `ErlangError` with the error in `original`.
+
+## Terms and pids
+
+The package `beam` joins the build when the source mentions it.
+
+- `beam.Pid` can be compared, copied and used as the key of a map. Blood code can only get one from Elixir and never make one up.
+- `beam.Term` is a copy of a term that Blood code can keep, for example in a resource, and give back. It cannot look inside. A term takes about a microsecond each way, and more if it is large.
+
+## Resources
+
+A struct with at least one `priv` field does not leave Blood. Elixir gets a reference, and the value lives until the garbage collector finds that nobody has the reference any more.
+
+```blood
+// native/counter.blood
+namespace counter
+
+pub struct Counter { priv words: Map<str, u64> }
+
+pub fn new() -> Counter { Counter { words: Map.new<str, u64>() } }
+
+pub fn add(mut counter: Counter, word: str) -> u64 {
+    let count = (counter.words.get(word) ?? 0) + 1
+    counter.words.insert(word.clone(), count)
+    count
+}
+
+pub fn counts(counter: Counter) -> view Map<str, u64> { counter.words }
+
+pub fn finish(move counter: Counter) -> u64 { counter.words.len() }
+```
+
+```elixir
+# lib/my_app/counter.ex
+defmodule MyApp.Counter do
+  use Hemoplague, source: "native/counter.blood"
+end
+```
+
+```elixir
+iex> counter = MyApp.Counter.new()
+iex> MyApp.Counter.add(counter, "blood")
+1
+iex> MyApp.Counter.add(counter, "blood")
+2
+iex> MyApp.Counter.counts(counter)
+%{"blood" => 2}
+iex> MyApp.Counter.finish(counter)
+1
+iex> MyApp.Counter.finish(counter)
+** (ArgumentError) MyApp.Counter.finish/1 was given a resource that is gone: an earlier call consumed it or trapped while using it
+```
+
+- A parameter reads a resource, `mut` changes it and `move` consumes it.
+- Any process may use a resource. One call at a time gets it, including calls that only read. The others wait, on a dirty scheduler and never on a normal one.
+- A reference works only with the module that made it, and in the same VM. After a change to the source, references from before the change are refused.
+- Results can be a resource, an `Option` of one, or the success of a `Result`. Other types cannot contain one.
+- A library holds up to 65,536 resources at a time. The next one raises `SystemLimitError`.
+- A [trap](safety.md#what-a-trap-costs) loses every resource of the call.
+
+## What is copied
+
+A parameter of type `[u8]` is a read-only view of the original binary, without a copy. It is the fastest way to pass data. All other terms are converted: `Vec<u8>`, strings, lists and so on are built in Blood's memory for the call and freed after it. Results are copied into the heap of the process. A function may return a view, such as `view str` or `[T]`, to save a copy in Blood.
+
+## Floats
+
+- An `f32` is rounded to the nearest one, as `<<value::float-32>>` does. A value that would round to infinity raises.
+- Erlang floats cannot be NaN or infinite. A result that contains one raises `ArithmeticError`.
+
+## Integers
+
+Arithmetic in Blood is checked: an overflow is a trap, not a wrong number. Blood's integer *conversions* are not. `x.to_u8()` wraps silently when the value does not fit, so limit it first.
+
+## Functions that Elixir cannot call
+
+The build skips them and says why, or fails if a `native` names one:
+
+- generic functions, and methods such as `Point.norm` (a `native` can bind a method by name),
+- parameters or results that are functions, arrays of fixed size, generic structs, refined strings, or an `Option` in an `Option`,
+- `mut` parameters other than resources: return the changed value,
+- parameters with views inside other types, such as `Vec<view str>`: use `Vec<str>`,
+- more than one type in `fails`: put them into one enum,
+- `needs { ... }`: see [what Blood code cannot do](safety.md#what-blood-code-cannot-do).

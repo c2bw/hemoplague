@@ -1,0 +1,6 @@
+// The empty list of symbols allows no C function. It is what lets this package ask for
+// `std.Unsafe` below, which keeps others from making up a pid.
+Package {
+    name: "beam"
+    ffi: .Some { value: Ffi { symbols: [] } }
+}

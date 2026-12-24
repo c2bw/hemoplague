@@ -1,0 +1,22 @@
+namespace calc
+
+pub fn answer() -> i64 { 42 }
+pub fn add(a: i64, b: i64) -> i64 { a + b }
+pub fn add3(a: i64, b: i64, c: i64) -> i64 { add(add(a, b), c) }
+pub fn divide(a: i64, b: i64) -> i64 { a / b }
+pub fn multiply(a: f64, b: f64) -> f64 { a * b }
+pub fn divide_floats(a: f64, b: f64) -> f64 { a / b }
+pub fn is_even(a: i64) -> bool { a % 2 == 0 }
+pub fn checked(a: u64) -> u64 { assert a > 5; a }
+pub fn reserve(n: u64) -> u64 { let v: Vec<u64> = Vec.with_capacity<u64>(n); v.push(1); v.len() }
+
+// Sums 0..n through a heap allocation, then divides, so that d = 0 traps while it is live.
+pub fn heap(n: u64, d: u64) -> u64 {
+    let v: Vec<u64> = []
+    for i in 0..n { v.push(i) }
+    let total = 0u64
+    for x in v { total = total + x }
+    total / d
+}
+
+pub fn recurse(n: u64) -> u64 { if n == 0 { 0 } else { 1 + recurse(n - 1) * 3 / 2 % 7 } }

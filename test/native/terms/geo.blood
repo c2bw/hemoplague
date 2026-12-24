@@ -1,0 +1,7 @@
+namespace geo
+
+/// A point in the plane.
+@derive(Copy)
+pub struct Point { x: f64, y: f64 }
+
+pub type Percent = u8 where self <= 100

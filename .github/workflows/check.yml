@@ -1,0 +1,51 @@
+name: Check
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, elixir: '1.17', otp: '27' }
+          - { os: ubuntu-24.04, elixir: '1.20', otp: '29' }
+          - { os: ubuntu-24.04-arm, elixir: '1.20', otp: '29' }
+          - { os: macos-15, elixir: '1.20', otp: '29' }
+    env:
+      BLOOD_VERSION: 0.0.22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        if: runner.os == 'Linux'
+        with:
+          otp-version: ${{ matrix.otp }}
+          elixir-version: ${{ matrix.elixir }}
+      - name: Install Elixir
+        if: runner.os == 'macOS'
+        run: |
+          brew install elixir
+          mix local.hex --force
+      - name: Install Blood
+        run: |
+          curl -fsSLO "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          sh install.sh --version "$BLOOD_VERSION"
+          rm install.sh
+      - run: mix deps.get --check-locked
+      - run: mix format --check-formatted
+        if: matrix.elixir == '1.20'
+      - run: mix hemoplague.doctor
+      - run: mix test --warnings-as-errors
+      - run: mix docs --warnings-as-errors
+        if: matrix.elixir == '1.20'

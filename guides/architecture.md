@@ -1,0 +1,101 @@
+# Architecture
+
+What we found out about Blood 0.0.22, and the design that follows from it. Everything here was checked against the compiler and its source, not only its documentation.
+
+## How it works
+
+```text
+lib/my_app/native.ex          native/math.blood
+        |                            |
+        v                            v
+  options, natives <---- blood show: signatures, docs, types
+        |
+        +----> bindings.blood: exports, and conversion of terms
+        |                            |
+        v                            v  blood build --emit staticlib
+      nif.c                libblood.a and exports.h
+        |                            |
+        +-------------+--------------+
+                      v  cc -shared
+      _build/<env>/lib/<app>/ebin/<Module>-<digest>.so
+```
+
+| File | Responsibility |
+| --- | --- |
+| `lib/hemoplague.ex` | The macros: options, declarations, loading |
+| `library.ex`, `signature.ex` | What the Blood compiler says about the source; parsing its signatures |
+| `native.ex`, `type.ex` | One bound function; the table of types |
+| `codegen.ex` | Bound functions to Blood and C text |
+| `toolchain.ex` | Finding compilers and headers |
+| `builder.ex` | Running them; the digest; installing the library |
+| `precompiled.ex` | Finding, checking and packing libraries that were built elsewhere |
+| `priv/include/hemoplague.h` | Decoding scalars and raising, in C |
+| `priv/include/hemoplague_terms.h`, `priv/blood/terms.blood` | Both sides of the conversion of other terms; resources |
+
+Only the two exception modules are used at runtime.
+
+## Findings about Blood
+
+| Question | Finding |
+| --- | --- |
+| C ABI | `@export("name")` on a non-generic function without `fails`. Integers, floats and `bool` have their C types. `[u8]` is `(const uint8_t *, size_t)`. Slices cannot be returned. |
+| Artifacts | `--emit cdylib` and `--emit staticlib` both work, and `--emit-header` writes the prototypes. |
+| Several libraries in one process | `--rt-prefix` renames the public runtime functions. Each library has a runtime of its own. |
+| Initialization | None needed. Threads register themselves at their first allocation. Library builds install no signal handlers. |
+| Shutdown | None offered. A destructor stays registered with every thread that allocated. |
+| Traps | Each export is a `setjmp` boundary. A trap jumps to it, returns zero and leaves a code and a message for the thread. **Live heap memory leaks.** |
+| Owned values behind handles | `std.hot.box_*`, a table of 65,536 slots per library. A lease that traps never frees its slot. A value that was *taken* can be replaced on the same thread. |
+| Permissions | A package without `ffi` cannot use C, `std.Unsafe` or a system service. |
+| Metadata | `blood show --json --sig --docs 'math.*'` lists signatures, fields, variants and docs. It takes about two seconds for any source, as the compiler analyses its standard library each time. |
+| Reproducibility | The same input gives the same bytes, in any directory. |
+| Cross-compilation | `--target` exists for Linux, macOS and others. Not used yet. |
+
+## Decisions
+
+**Direct NIFs.** Traps are recoverable and the runtime tolerates threads it did not create, so nothing forces the code into a separate process.
+
+**C talks to the NIF API, and generated Blood walks the types.** Only C touches `enif_*` functions and pointers, in two headers of fixed helpers. A function of scalars and `[u8]` is called directly, with its real C types. For other types, generated Blood code builds and reads the values, and calls the helpers for each term. Blood's layout of structs and enums is therefore never guessed in C, and the Blood compiler checks every conversion.
+
+**Signatures come from the compiler.** We ask it once per change of a source and keep the answer in `_build`. Parsing Blood ourselves would mean to follow a language that changes with every release.
+
+**Resources are taken, not leased.** The value moves out of its box for a call and back after it. The box holds an `Option`, so that after a trap the slot can be filled with `.None` and freed. With Blood's leases, 65,536 traps would have used up the table for good. We tried.
+
+**A lock in C for each resource.** Blood reports a value in use as busy. The lock turns that into waiting, and `enif_schedule_nif` moves the wait to a dirty scheduler.
+
+**Generated Blood exports.** We could ask users to write `@export`. Generating it instead has three benefits: sources stay free of boilerplate; the Blood compiler checks each export against the real function, so a wrong type cannot become an ABI mismatch; and the exports live in a package of their own, so the user's package needs no `ffi` permission.
+
+**A static library linked into one `.so`.** One file to load and ship, with no search paths. Only `nif_init` is visible.
+
+**Never unloaded.** See [safety](safety.md#loading-and-unloading). The library is linked with `-z nodelete`. As the system would then keep giving out the old library for the same file, each build has its own file name.
+
+**The name is the cache.** It contains a digest of the generated code, the sources, the options, the compilers and Erlang. A library with the right name is up to date. `__mix_recompile__?/0` makes Mix compare it at each `mix compile`.
+
+**Libraries live in `ebin`.** Rustler and Zigler use `priv`, but Mix links `_build/.../priv` to the `priv` of the source tree when there is one, so builds of all environments would write to the same place in the checkout. `ebin` is always in the build directory: `mix clean` removes it, and releases copy it.
+
+**No Mix compiler to add.** Building in the macro, as Rustler and Zigler do, needs no change to `mix.exs`.
+
+**Services instead of callbacks.** Blood code asks for what it needs from the VM with `needs`, and the generated package implements it. So a message has a Blood type that the compiler checks, the user's code still has no C access, and its own tests can put a different layer in the place of the VM. A `beam.Pid` is a raw term, and a false one would crash the VM. Its constructor needs `std.Unsafe`, which Blood refuses to packages without `ffi`.
+
+**Jobs have a thread each.** A pool would let a few long jobs keep all others waiting. The limit is 1,024 at a time in each library. Arguments are copied to an environment of the job, and large binaries are shared.
+
+**Results are copied.** We tried binaries that point into Blood's memory. They were slower up to 1 MB and only about 20% faster from 4 MB, which was not worth a second kind of memory to manage.
+
+**Calls report their time.** A call on a normal scheduler tells the VM how much of its time slice it used. Functions of plain numbers do not, as reading the clock would double their time.
+
+**Permissions are decided in the generated package.** If the source is a Blood package, its own manifest is used as it is. It cannot widen anything, because the generated package depends on it with `caps: []` and without `allow_ffi`, and Blood checks that chain.
+
+**Inline code becomes a file.** It is padded with blank lines, so that line numbers fit the Elixir file, and named after it with `.blood` added.
+
+**Precompiled libraries carry their signatures.** Without the Blood compiler nobody can ask about the source, so an artifact holds the answer beside the library. The digest of the source decides whether it may be used, which makes a stale one impossible instead of unlikely.
+
+**macOS.** The linker has no `nodelete`, so the library opens itself once more when it loads and never closes that handle. This and the flags for the linker are written from documentation and have not run on a Mac yet.
+
+**Exact Blood versions.** The trap functions and the command line are not stable, and a wrong guess about either would be unsafe.
+
+## Not done yet
+
+In the order that seems most useful:
+
+1. Running the tests on macOS and on Linux with arm64.
+2. More than 65,536 resources in a library.
+3. Running code in a separate process.

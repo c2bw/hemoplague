@@ -1,0 +1,28 @@
+// What Blood code can know about the Erlang VM. Hemoplague adds this package to a build whose
+// source mentions `beam`.
+namespace beam
+
+/// A process on this node.
+@derive(Copy, Eq, Hash)
+pub struct Pid { priv raw: u64 }
+
+/// Any Erlang term, to be kept or handed back. Blood code cannot look inside.
+pub struct Term { priv data: Vec<u8> }
+
+/// The bytes of iodata.
+pub struct Iodata { pub data: Vec<u8> }
+
+/// The VM around a call.
+pub service Vm {
+    /// Whether nobody waits for the result any more: the caller is gone or cancelled the job.
+    fn cancelled() -> bool
+}
+
+/// For Hemoplague only.
+pub fn pid_from_raw(raw: u64) -> Pid needs { std.Unsafe } { Pid { raw: raw } }
+/// For Hemoplague only.
+pub fn pid_raw(pid: Pid) -> u64 { pid.raw }
+/// For Hemoplague only.
+pub fn term_from_data(move data: Vec<u8>) -> Term needs { std.Unsafe } { Term { data: move data } }
+/// For Hemoplague only.
+pub fn term_data(term: Term) -> [u8] { term.data }

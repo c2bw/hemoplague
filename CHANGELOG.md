@@ -1,0 +1,24 @@
+# Changelog
+
+Until 1.0, minor versions may change the API. Such changes are listed here.
+
+## 0.1.0 (unreleased)
+
+First version, for Blood 0.0.22 on Linux. macOS on Apple silicon is implemented but not tested.
+
+- `use Hemoplague` builds NIFs from Blood sources during `mix compile`, and binds every public function with its documentation and typespec. `native` selects, renames and schedules functions.
+- `beam.Pid`, `beam.Term`, `beam.Iodata` and integers of any size.
+- Typed messages to processes through a Blood service.
+- `schedule: :thread` and `Hemoplague.Job` for work in the background, with cancellation.
+- `raise: true`, Elixir exceptions as Blood errors, and enums without tags.
+- `mix hemoplague.new`.
+- Cross-compilation with `:target`, also for Alpine Linux.
+- `~B` for Blood code in an Elixir file.
+- Blood packages with dependencies as sources.
+- Precompiled libraries: the option `:precompiled` and `mix hemoplague.precompile`.
+- Integers, floats, booleans, strings, binaries, lists, maps, tuples, structs, enums, refined numbers, `Option` and `Result`.
+- `fails` arrives as `{:error, reason}`.
+- Resources: Blood structs with private fields live behind a reference.
+- Blood traps raise `Hemoplague.TrapError`.
+- `schedule: :dirty_cpu`.
+- `mix hemoplague.doctor`.

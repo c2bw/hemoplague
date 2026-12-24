@@ -1,0 +1,17 @@
+namespace unsupported
+
+pub struct Handle { priv n: u64 }
+pub struct Pair<T> { a: T, b: T }
+pub struct One { x: u8 }
+pub struct Two { x: u8 }
+pub enum Twin { AbC, Ab_C }
+
+pub fn a<T>(x: T) -> u64 { 1 }
+pub fn b(f: i64 -> i64) -> i64 { f(1) }
+pub fn c(x: [u8; 4]) -> u8 { x[0] }
+pub fn d() -> Vec<Handle> { [] }
+pub fn e(x: Option<Option<u8>>) -> u64 { 1 }
+pub fn f(x: Pair<u8>) -> u64 { 1 }
+pub fn g(x: u8) fails { One, Two } { if x == 1 { fail One { x } } else { fail Two { x } } }
+pub fn h(x: Twin) -> u64 { 1 }
+pub fn i(x: Vec<view str>) -> u64 { x.len() }

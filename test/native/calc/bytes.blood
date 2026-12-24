@@ -1,0 +1,16 @@
+namespace bytes
+
+pub fn length(data: [u8]) -> u64 { data.len }
+pub fn at(data: [u8], index: u64) -> u8 { data[index] }
+
+pub fn checksum(data: [u8]) -> u32 {
+    let sum = 0u32
+    for byte in data { sum = sum.wrapping_mul(31).wrapping_add(byte.to_u32()) }
+    sum
+}
+
+pub fn is_equal(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len { if a[i] != b[i] { return false } }
+    true
+}

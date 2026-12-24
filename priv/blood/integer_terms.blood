@@ -1,0 +1,51 @@
+// Conversion of integers of any size. The NIF interface has no functions for those beyond 64 bits,
+// so they pass in Erlang's external format: 131, a tag, the number of bytes, the sign, and the
+// bytes from the lowest to the highest.
+
+fn dec_integer(env: u64, term: u64) -> std.bigint.BigInt needs { Nif } fails { BadTerm } {
+    let small: i64 = 0
+    if Nif.get_i64(env, term, mut small) != 0 { return std.bigint.BigInt.from_i64(small) }
+    if Nif.is_integer(env, term) == 0 { fail BadTerm {} }
+    let data = dec_binary(env, Nif.pack(env, term))?
+    let start: u64 = if data[1] == 110 { 4 } else { 7 }
+    let digits: [u8] = "0123456789abcdef"
+    let hex = std.bytes.Bytes.zeroed((data.len() - start) * 2)
+    let out = hex.slice_mut(0, hex.len())
+    let i = data.len()
+    let at: u64 = 0
+    while i > start {
+        i -= 1
+        out[at] = digits[(data[i] / 16).to_u64()]
+        out[at + 1] = digits[(data[i] % 16).to_u64()]
+        at += 2
+    }
+    let text = std.bytes.Bytes.into_str(move hex) ?? fail BadTerm {}
+    let value = std.bigint.BigInt.parse_radix(text, 16) ?? fail BadTerm {}
+    if data[start - 1] == 1 { value.neg() } else { value }
+}
+
+fn hex_digit(byte: u8) -> u8 { if byte >= 97 { byte - 87 } else { byte - 48 } }
+
+fn enc_integer(env: u64, x: view std.bigint.BigInt) -> u64 needs { Nif } {
+    if x.bit_len() < 64 { return Nif.make_i64(env, x.to_i64_wrapping()) }
+    let text = x.abs().to_str_radix(16)
+    let hex: [u8] = text
+    let size = (hex.len() + 1) / 2
+    let data: Vec<u8> = Vec.with_capacity<u8>(size + 7)
+    data.push(131)
+    data.push(111)
+    data.push((size / 16777216 % 256).to_u8())
+    data.push((size / 65536 % 256).to_u8())
+    data.push((size / 256 % 256).to_u8())
+    data.push((size % 256).to_u8())
+    data.push(if x.is_neg() { 1 } else { 0 })
+    let i = hex.len()
+    while i > 0 {
+        let low = hex_digit(hex[i - 1])
+        let high: u8 = if i > 1 { hex_digit(hex[i - 2]) } else { 0 }
+        data.push(high * 16 + low)
+        i = if i > 1 { i - 2 } else { 0 }
+    }
+    Nif.unpack(env, data)
+}
+

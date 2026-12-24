@@ -1,0 +1,257 @@
+defmodule Hemoplague.Precompiled do
+  @moduledoc false
+  # Libraries that were built elsewhere, for machines without the Blood compiler.
+  #
+  # An artifact holds the native library of one module for one kind of system, and what the Blood
+  # compiler said about the source, which a machine without Blood cannot ask. The author of a
+  # package ships a file with the digest of each artifact and of the source that it came from.
+  # Artifacts are used only for that very source and with that very digest.
+
+  alias Hemoplague.{Builder, Native, Toolchain}
+
+  @checksums "hemoplague.checksums.json"
+  # The layout of artifacts and of the terms inside. Change it with either.
+  @format 2
+
+  def checksums, do: @checksums
+
+  @doc """
+  The artifact for a build, or nil if the module has to be built here.
+
+  That is so if the author ships no digests, if the source was changed since, or if the user asks
+  for it with `config :hemoplague, build: true` or the environment variable `HEMOPLAGUE_BUILD`.
+  """
+  def find!(%Builder{} = build, url, file) do
+    with true <- url != nil and not build_here?(),
+         %{} = entry <- entry(build.module),
+         true <- entry["source"] == source_digest(build) do
+      with {:ok, target} <- target(),
+           {:ok, name, digest} <- pinned(entry, target),
+           {:ok, data} <- read(url, name, digest),
+           {:ok, artifact} <- open(data) do
+        artifact
+      else
+        {:error, message} ->
+          raise CompileError,
+            file: file,
+            line: 0,
+            description:
+              "#{inspect(build.module)}: #{message}\n\nTo build it here with Blood instead, set " <>
+                "the environment variable HEMOPLAGUE_BUILD=1, or `config :hemoplague, build: true`"
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp build_here?,
+    do:
+      Application.get_env(:hemoplague, :build, false) or
+        System.get_env("HEMOPLAGUE_BUILD", "") not in ["", "0", "false"]
+
+  defp entry(module) do
+    case File.read(@checksums) do
+      {:ok, json} -> :json.decode(json)[inspect(module)]
+      {:error, _} -> nil
+    end
+  end
+
+  defp pinned(entry, target) do
+    case Enum.find(entry["files"], fn {name, _} -> name =~ "-#{target}-" end) do
+      {name, digest} -> {:ok, name, digest}
+      nil -> {:error, "there is no precompiled library for #{target}"}
+    end
+  end
+
+  @doc "Everything that a library is built from, apart from the tools."
+  def source_digest(%Builder{} = build) do
+    contents = for file <- Builder.files(build), do: {file, File.read!(file)}
+
+    # Written out, as the encoding of terms and structs may change between versions.
+    text =
+      inspect(
+        {contents, build.inline, build.namespaces, build.optimize, Enum.sort(build.structs),
+         build.untagged},
+        limit: :infinity,
+        printable_limit: :infinity
+      )
+
+    sha256(text)
+  end
+
+  @doc "What the module and its library must agree on. The VM refuses anything else."
+  def interface(natives) do
+    natives
+    |> Enum.map(&{&1.name, Native.arity(&1), &1.function, &1.schedule, &1.raise?})
+    |> Enum.sort()
+  end
+
+  @doc "The kind of system: libraries for one do not run on another."
+  def target(architecture \\ to_string(:erlang.system_info(:system_architecture))) do
+    cond do
+      architecture =~ ~r/linux-musl/ -> {:ok, cpu(architecture) <> "-linux-musl"}
+      architecture =~ ~r/linux/ -> {:ok, cpu(architecture) <> "-linux-gnu"}
+      architecture =~ ~r/apple-darwin/ -> {:ok, cpu(architecture) <> "-macos"}
+      true -> {:error, "there are no precompiled libraries for #{architecture}"}
+    end
+  end
+
+  defp cpu(architecture) do
+    case architecture |> String.split("-") |> hd() do
+      cpu when cpu in ["aarch64", "arm64", "arm"] -> "aarch64"
+      cpu -> cpu
+    end
+  end
+
+  @doc "Packs a built library. Returns the name of the file and its content."
+  def pack(build, library, interface, so) do
+    {:ok, chosen} = Toolchain.target()
+    target = chosen || elem(target(), 1)
+
+    artifact = %{
+      format: @format,
+      library: library,
+      interface: interface,
+      # At most 2.17, see hemoplague.h.
+      nif_version: min(nif_version(), {2, 17}),
+      so: so
+    }
+
+    name = "#{inspect(build.module)}-#{target}-#{binary_part(source_digest(build), 0, 16)}.nif"
+    {name, :erlang.term_to_binary(artifact, [:compressed, :deterministic, minor_version: 2])}
+  end
+
+  # The digest was checked: this is the author's data, as trustworthy as the library itself.
+  defp open(data) do
+    case :erlang.binary_to_term(data) do
+      %{format: @format, nif_version: built} = artifact ->
+        if compatible?(built, nif_version()),
+          do: {:ok, artifact},
+          else:
+            {:error,
+             "the precompiled library needs NIF version #{version(built)}, and this Erlang has " <>
+               "#{version(nif_version())}. Use a newer Erlang/OTP"}
+
+      _ ->
+        {:error, "the precompiled library was made by an incompatible version of Hemoplague"}
+    end
+  end
+
+  # The VM accepts libraries of the same major version, up to its own minor version.
+  def compatible?({major, built}, {major, minor}), do: built <= minor
+  def compatible?(_, _), do: false
+
+  defp nif_version do
+    [major, minor] =
+      :erlang.system_info(:nif_version) |> to_string() |> String.split(".")
+
+    {String.to_integer(major), String.to_integer(minor)}
+  end
+
+  defp version({major, minor}), do: "#{major}.#{minor}"
+
+  # ---- Getting the file ----
+
+  def cache do
+    System.get_env("HEMOPLAGUE_CACHE") ||
+      to_string(:filename.basedir(:user_cache, ~c"hemoplague"))
+  end
+
+  defp read(url, name, digest) do
+    cached = Path.join(cache(), name)
+
+    with {:ok, data} <- File.read(cached), ^digest <- sha256(data) do
+      {:ok, data}
+    else
+      _ ->
+        url = String.trim_trailing(url, "/") <> "/" <> URI.encode(name)
+        Mix.shell().info("Downloading #{url}")
+
+        with {:ok, data} <- download(url) do
+          if sha256(data) == digest do
+            store(cached, data)
+            {:ok, data}
+          else
+            {:error,
+             "#{url} is not the file that the package was published with: its SHA-256 is " <>
+               "#{sha256(data)} instead of #{digest}"}
+          end
+        end
+    end
+  end
+
+  # A cache that cannot be written is no reason to fail.
+  defp store(path, data) do
+    temporary = "#{path}.#{System.unique_integer([:positive])}.#{System.pid()}"
+
+    with :ok <- File.mkdir_p(Path.dirname(path)),
+         :ok <- File.write(temporary, data),
+         do: File.rename(temporary, path)
+  end
+
+  defp download(url) do
+    for app <- [:inets, :ssl, :public_key] do
+      Mix.ensure_application!(app)
+      {:ok, _} = Application.ensure_all_started(app)
+    end
+
+    ssl = [
+      verify: :verify_peer,
+      depth: 4,
+      cacerts: :public_key.cacerts_get(),
+      customize_hostname_check: [
+        match_fun: :public_key.pkix_verify_hostname_match_fun(:https)
+      ]
+    ]
+
+    options = [ssl: ssl, timeout: 120_000, connect_timeout: 15_000]
+
+    case :httpc.request(:get, {String.to_charlist(url), []}, options, body_format: :binary) do
+      {:ok, {{_, 200, _}, _, body}} -> {:ok, body}
+      {:ok, {{_, status, _}, _, _}} -> {:error, "#{url} answered with status #{status}"}
+      {:error, reason} -> {:error, "#{url} could not be downloaded: #{inspect(reason)}"}
+    end
+  end
+
+  # ---- For authors ----
+
+  @doc "The content of the checksum file for the artifacts in a directory."
+  def checksums_for(builds, directory) do
+    entries =
+      for build <- Enum.sort_by(builds, &inspect(&1.module)) do
+        source = source_digest(build)
+
+        files =
+          directory
+          |> Path.join("#{inspect(build.module)}-*-#{binary_part(source, 0, 16)}.nif")
+          |> Path.wildcard()
+          |> Enum.sort()
+          |> Enum.map_join(",\n", &~s(      "#{Path.basename(&1)}": "#{sha256(File.read!(&1))}"))
+
+        if files == "",
+          do:
+            Mix.raise(
+              "#{directory} has no artifact of #{inspect(build.module)} for the present source"
+            )
+
+        ~s(  "#{inspect(build.module)}": {\n    "source": "#{source}",\n    "files": {\n#{files}\n    }\n  })
+      end
+
+    "{\n" <> Enum.join(entries, ",\n") <> "\n}\n"
+  end
+
+  defp sha256(data) do
+    # Mix itself uses :crypto, but a project may not list it.
+    Mix.ensure_application!(:crypto)
+    :sha256 |> :crypto.hash(data) |> Base.encode16(case: :lower)
+  end
+
+  @doc "Builds by module, of all modules of the project that have the option `:precompiled`."
+  def modules do
+    for beam <- Path.wildcard(Path.join(Mix.Project.compile_path(), "*.beam")),
+        module = beam |> Path.basename(".beam") |> String.to_atom(),
+        Code.ensure_loaded?(module) and function_exported?(module, :__hemoplague__, 0),
+        %{precompiled: url} = info when url != nil <- [module.__hemoplague__()],
+        do: info
+  end
+end

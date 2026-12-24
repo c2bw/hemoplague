@@ -1,0 +1,81 @@
+namespace terms
+
+pub struct Person {
+    name: str,
+    age: u8 = 0 // years { of life
+    tags: Vec<str>
+    home: Option<geo.Point>
+}
+pub struct Marker {}
+pub enum Shape {
+    Empty,
+    Circle(geo.Point, f64),
+    Polygon { points: Vec<geo.Point>, closed: bool },
+    Tagged(str),
+}
+pub enum Color { Red, DarkBlue }
+pub enum Failure { NotFound, TooBig { limit: u64, got: u64 } }
+
+// Every type there and back.
+pub fn bytes(x: Vec<u8>) -> Vec<u8> { x.clone() }
+pub fn string(x: str) -> str { x.clone() }
+pub fn ints(x: Vec<i64>) -> Vec<i64> { x.clone() }
+pub fn small_ints(x: Vec<i8>) -> Vec<i8> { x.clone() }
+pub fn floats(x: Vec<f64>) -> Vec<f64> { x.clone() }
+pub fn singles(x: Vec<f32>) -> Vec<f32> { x.clone() }
+pub fn bools(x: Vec<bool>) -> Vec<bool> { x.clone() }
+pub fn nested(x: Vec<Vec<str>>) -> Vec<Vec<str>> { x.clone() }
+pub fn option(x: Option<i32>) -> Option<i32> { x }
+pub fn tuple(x: (u8, (str, bool), Vec<u8>)) -> (u8, (str, bool), Vec<u8>) { x.clone() }
+pub fn map(x: Map<str, Vec<u32>>) -> Map<str, Vec<u32>> { x.clone() }
+pub fn single_keys(x: Map<f32, bool>) -> u64 { x.len() }
+pub fn person(x: Person) -> Person { x.clone() }
+pub fn point(x: geo.Point) -> geo.Point { x }
+pub fn marker(x: Marker) -> Marker { Marker {} }
+pub fn shape(x: Shape) -> Shape { x.clone() }
+pub fn color(x: Color) -> Color { x.clone() }
+pub fn percent(x: geo.Percent) -> geo.Percent { x }
+pub fn percents(x: Vec<geo.Percent>) -> Vec<geo.Percent> { x.clone() }
+
+// Results.
+pub fn nothing() { }
+pub fn check(x: u64) -> u64 fails { Failure } {
+    if x == 0 { fail Failure.NotFound }
+    if x > 9 { fail Failure.TooBig { limit: 9, got: x } }
+    x
+}
+pub fn check_only(x: u64) fails { Failure } {
+    if x == 0 { fail Failure.NotFound }
+}
+pub fn result(ok: bool) -> Result<str, str> { if ok { .Ok("yes") } else { .Err("no") } }
+
+// Views of the arguments.
+pub fn words(text: str) -> Vec<view str> { std.text.split_views(text, " ") }
+pub fn tail(data: [u8], from: u64) -> [u8] { data[from..data.len()] }
+pub fn rest(xs: [i64]) -> [i64] { xs[1..xs.len()] }
+pub fn first(points: [geo.Point]) -> Option<view geo.Point> { if points.is_empty() { .None } else { .Some(points[0]) } }
+
+/// Joins `parts`.
+///
+///     iex> Hemoplague.Test.Terms.join(["a", "b"], "-")
+///     "a-b"
+pub fn join(move parts: Vec<str>, _by: str) -> str { std.text.join(parts, _by) }
+
+// Trouble.
+pub fn bad_floats(n: u64) -> Vec<f64> {
+    let out = Vec.new<f64>()
+    for i in 0..n { out.push(1.0 / (n - 1 - i).to_f64()) }
+    out
+}
+pub fn trap_late(xs: Vec<str>, at: u64) -> str { xs[at].clone() }
+pub fn range(n: u64) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(n)
+    for i in 0..n { out.push(i) }
+    out
+}
+
+// Elixir cannot call these.
+pub fn generic<T>(x: T) -> u64 { 1 }
+pub fn callback(f: i64 -> i64) -> i64 { f(1) }
+pub fn appends(mut x: Vec<u8>) { x.push(1) }
+pub fn array(x: [u8; 4]) -> u8 { x[0] }

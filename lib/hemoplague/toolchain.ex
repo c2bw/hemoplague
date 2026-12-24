@@ -1,0 +1,178 @@
+defmodule Hemoplague.Toolchain do
+  @moduledoc false
+  # Finds the Blood compiler, the C compiler and the Erlang headers. Every function returns
+  # `{:ok, value}` or `{:error, message}`, where the message says what to do.
+
+  @supported_blood ["0.0.22"]
+
+  def supported_blood, do: @supported_blood
+
+  @doc "Everything a build needs, or the first thing that is missing."
+  def find do
+    with :ok <- platform(),
+         {:ok, target} <- target(),
+         {:ok, blood} <- blood(),
+         {:ok, cc} <- cc(),
+         {:ok, include} <- erlang_include() do
+      {:ok, %{blood: blood, cc: cc, include: include, target: target}}
+    end
+  end
+
+  def platform do
+    architecture = to_string(:erlang.system_info(:system_architecture))
+
+    if not String.contains?(architecture, "musl") and
+         architecture =~ ~r/\A((x86_64|aarch64)-.*linux|(aarch64|arm)-apple-darwin)/ and
+         :erlang.system_info(:wordsize) == 8 do
+      :ok
+    else
+      {:error,
+       "Hemoplague builds on Linux with glibc on x86-64 and arm64, and macOS on Apple silicon, " <>
+         "not #{architecture}"}
+    end
+  end
+
+  @targets ~w(x86_64-linux-gnu x86_64-linux-musl aarch64-linux-gnu aarch64-linux-musl)
+
+  @doc "The system to build for, or nil for this one."
+  def target do
+    case Application.get_env(:hemoplague, :target) ||
+           presence(System.get_env("HEMOPLAGUE_TARGET")) do
+      nil ->
+        {:ok, nil}
+
+      target when target in @targets ->
+        if cc_configured(),
+          do: {:ok, target},
+          else:
+            {:error,
+             "to build for #{target}, name a C compiler for that system: set the environment " <>
+               "variable CC or `config :hemoplague, cc: ...`"}
+
+      other ->
+        {:error, "the target must be one of #{Enum.join(@targets, ", ")}, got: #{inspect(other)}"}
+    end
+  end
+
+  @doc "Blood's name for a target."
+  def blood_target(target), do: String.replace(target, "-linux-", "-unknown-linux-")
+
+  @doc "Finds the compiler and checks that its version is a tested one."
+  def blood do
+    with {:ok, path} <- find_blood(),
+         {:ok, banner} <- version(path),
+         {:ok, version} <- parse_blood_version(path, banner) do
+      if version in @supported_blood or
+           Application.get_env(:hemoplague, :allow_untested_blood, false) do
+        {:ok, %{path: path, version: version, banner: banner}}
+      else
+        {:error,
+         "Blood #{version} at #{path} has not been tested with this version of Hemoplague, " <>
+           "which supports #{Enum.join(@supported_blood, ", ")}. Blood changes incompatibly " <>
+           "between releases. Install a supported version, or set " <>
+           "`config :hemoplague, allow_untested_blood: true` to try anyway"}
+      end
+    end
+  end
+
+  defp find_blood do
+    configured =
+      Application.get_env(:hemoplague, :blood) || presence(System.get_env("HEMOPLAGUE_BLOOD"))
+
+    home = Path.join([System.user_home() || "/", ".blood", "bin", "blood"])
+
+    cond do
+      configured ->
+        case System.find_executable(Path.expand(configured)) do
+          nil -> {:error, "the configured Blood compiler #{configured} is not an executable file"}
+          path -> {:ok, path}
+        end
+
+      path = System.find_executable("blood") || System.find_executable(home) ->
+        {:ok, path}
+
+      true ->
+        {:error,
+         "the Blood compiler was not found on the PATH or at #{home}. Install Blood " <>
+           "#{List.last(@supported_blood)} from https://github.com/anomalyco/blood, or set " <>
+           "`config :hemoplague, blood: \"/path/to/blood\"`"}
+    end
+  end
+
+  defp parse_blood_version(path, banner) do
+    case Regex.run(~r/\Ablood (\d+\.\d+\.\d+)/, banner) do
+      [_, version] -> {:ok, version}
+      nil -> {:error, "#{path} does not look like a Blood compiler. It reports: #{banner}"}
+    end
+  end
+
+  def cc do
+    configured = cc_configured()
+    candidates = if configured, do: [configured], else: ["cc", "clang", "gcc"]
+
+    case Enum.find_value(candidates, &find_cc/1) do
+      nil when configured != nil ->
+        {:error, "the configured C compiler #{configured} was not found"}
+
+      nil ->
+        {:error,
+         "no C compiler was found. Install clang or gcc, or set " <>
+           "`config :hemoplague, cc: \"/path/to/cc\"`"}
+
+      {path, args} ->
+        with {:ok, banner} <- version(path, args),
+             do: {:ok, %{path: path, args: args, banner: banner}}
+    end
+  end
+
+  defp cc_configured,
+    do: Application.get_env(:hemoplague, :cc) || presence(System.get_env("CC"))
+
+  # Like others, takes arguments in CC, as in `clang --target=...`.
+  defp find_cc(command) do
+    with nil <- System.find_executable(command),
+         [name | args] <- OptionParser.split(command),
+         path when path != nil <- System.find_executable(name) do
+      {path, args}
+    else
+      path when is_binary(path) -> {path, []}
+      _ -> nil
+    end
+  end
+
+  def erlang_include do
+    root = to_string(:code.root_dir())
+    erts = "erts-#{:erlang.system_info(:version)}"
+    candidates = [Path.join([root, erts, "include"]), Path.join([root, "usr", "include"])]
+
+    case Enum.find(candidates, &File.regular?(Path.join(&1, "erl_nif.h"))) do
+      nil ->
+        {:error,
+         "erl_nif.h was not found in #{Enum.join(candidates, " or ")}. Install the Erlang " <>
+           "development files, for example the erlang-dev package"}
+
+      include ->
+        {:ok, include}
+    end
+  end
+
+  @doc "Runs the Blood compiler that was found, not another version that a project may pin."
+  def run_blood(path, args, opts \\ []), do: run(path, ["--no-color" | args], opts)
+
+  def run(path, args, opts \\ []) do
+    env = [{"BLOOD_TOOLCHAIN", "local"}, {"LC_ALL", "C"}]
+    System.cmd(path, args, [stderr_to_stdout: true, env: env] ++ opts)
+  end
+
+  defp version(path, args \\ []) do
+    case run(path, args ++ ["--version"]) do
+      {output, 0} -> {:ok, output |> String.split("\n") |> hd() |> String.trim()}
+      {output, status} -> {:error, "#{path} --version failed with status #{status}: #{output}"}
+    end
+  rescue
+    error in ErlangError -> {:error, "#{path} could not be run: #{Exception.message(error)}"}
+  end
+
+  defp presence(value) when value in [nil, ""], do: nil
+  defp presence(value), do: value
+end

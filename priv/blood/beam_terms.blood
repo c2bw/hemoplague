@@ -1,0 +1,23 @@
+// Conversion of the types in the package `beam`, and its service.
+
+fn dec_pid(env: u64, term: u64) -> beam.Pid needs { Nif, std.Unsafe } fails { BadTerm } {
+    let raw: u64 = 0
+    if Nif.get_pid(env, term, mut raw) == 0 { fail BadTerm {} }
+    beam.pid_from_raw(raw)
+}
+
+fn dec_term(env: u64, term: u64) -> beam.Term needs { Nif, std.Unsafe } fails { BadTerm } {
+    let data = dec_binary(env, Nif.pack(env, term))?
+    beam.term_from_data(move data)
+}
+
+fn dec_iodata(env: u64, term: u64) -> beam.Iodata needs { Nif, std.Unsafe } fails { BadTerm } {
+    let flat = Nif.flatten(env, term)
+    if flat == 0 { fail BadTerm {} }
+    beam.Iodata { data: dec_binary(env, flat)? }
+}
+
+layer Vm(env: u64): beam.Vm needs { Nif } {
+    fn cancelled() -> bool { Nif.cancelled(env) != 0 }
+}
+

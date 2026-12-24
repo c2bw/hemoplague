@@ -1,0 +1,123 @@
+// Conversion between Erlang terms and Blood values. Terms are opaque u64 numbers here, and only
+// the functions of `Nif` look into them. Their C side is in hemoplague_terms.h.
+
+extern service Nif {
+    fn atom(index: u32) -> u64 = "hp_term_atom";
+    fn get_i8(env: u64, term: u64, mut out: i8) -> i32 = "hp_term_get_i8";
+    fn get_i16(env: u64, term: u64, mut out: i16) -> i32 = "hp_term_get_i16";
+    fn get_i32(env: u64, term: u64, mut out: i32) -> i32 = "hp_term_get_i32";
+    fn get_i64(env: u64, term: u64, mut out: i64) -> i32 = "hp_term_get_i64";
+    fn get_u8(env: u64, term: u64, mut out: u8) -> i32 = "hp_term_get_u8";
+    fn get_u16(env: u64, term: u64, mut out: u16) -> i32 = "hp_term_get_u16";
+    fn get_u32(env: u64, term: u64, mut out: u32) -> i32 = "hp_term_get_u32";
+    fn get_u64(env: u64, term: u64, mut out: u64) -> i32 = "hp_term_get_u64";
+    fn get_f32(env: u64, term: u64, mut out: f32) -> i32 = "hp_term_get_f32";
+    fn get_f64(env: u64, term: u64, mut out: f64) -> i32 = "hp_term_get_f64";
+    fn make_i64(env: u64, x: i64) -> u64 = "hp_term_make_i64";
+    fn make_u64(env: u64, x: u64) -> u64 = "hp_term_make_u64";
+    fn make_f64(env: u64, x: f64) -> u64 = "hp_term_make_f64";
+    fn binary_size(env: u64, term: u64) -> i64 = "hp_term_binary_size";
+    fn copy_binary(env: u64, term: u64, mut out: [u8]) = "hp_term_copy_binary";
+    fn make_binary(env: u64, data: [u8]) -> u64 = "hp_term_make_binary";
+    fn list_length(env: u64, term: u64) -> i64 = "hp_term_list_length";
+    fn list_items(env: u64, term: u64, mut out: [u64]) = "hp_term_list_items";
+    fn make_list(env: u64, items: [u64]) -> u64 = "hp_term_make_list";
+    fn get_tuple(env: u64, term: u64, mut out: [u64]) -> i32 = "hp_term_get_tuple";
+    fn make_tuple(env: u64, items: [u64]) -> u64 = "hp_term_make_tuple";
+    fn map_size(env: u64, term: u64) -> i64 = "hp_term_map_size";
+    fn map_entries(env: u64, term: u64, mut keys: [u64], mut values: [u64]) -> i32 = "hp_term_map_entries";
+    fn make_map(env: u64, keys: [u64], values: [u64]) -> u64 = "hp_term_make_map";
+    fn get_shape(env: u64, term: u64, shape: u32, mut out: [u64]) -> i32 = "hp_term_get_shape";
+    fn make_shape(env: u64, shape: u32, values: [u64]) -> u64 = "hp_term_make_shape";
+    fn is_integer(env: u64, term: u64) -> i32 = "hp_term_is_integer";
+    fn pack(env: u64, term: u64) -> u64 = "hp_term_pack";
+    fn unpack(env: u64, data: [u8]) -> u64 = "hp_term_unpack";
+    fn flatten(env: u64, term: u64) -> u64 = "hp_term_flatten";
+    fn get_pid(env: u64, term: u64, mut out: u64) -> i32 = "hp_term_get_pid";
+    fn cancelled(env: u64) -> i32 = "hp_term_cancelled";
+    fn message_new() -> u64 = "hp_term_message_new";
+    fn message_send(env: u64, message: u64, to: u64, term: u64) -> i32 = "hp_term_message_send";
+    fn make_resource(env: u64, kind: u32, handle: u64) -> u64 = "hp_term_make_resource";
+}
+
+struct BadTerm {}
+struct Stop { code: i32 }
+
+fn enc_f64(env: u64, x: f64) -> u64 needs { Nif } fails { Stop } {
+    if !x.is_finite() { fail Stop { code: -1 } }
+    Nif.make_f64(env, x)
+}
+
+fn dec_binary(env: u64, term: u64) -> Vec<u8> needs { Nif } fails { BadTerm } {
+    let size = Nif.binary_size(env, term)
+    if size < 0 { fail BadTerm {} }
+    let out = Vec.zeroed_u8(size.to_u64())
+    Nif.copy_binary(env, term, mut out)
+    out
+}
+
+fn dec_string(env: u64, term: u64) -> str needs { Nif } fails { BadTerm } {
+    let size = Nif.binary_size(env, term)
+    if size < 0 { fail BadTerm {} }
+    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+    Nif.copy_binary(env, term, mut bytes.slice_mut(0, bytes.len()))
+    try { std.bytes.Bytes.into_str(move bytes)? } catch { std.Malformed { .. } => fail BadTerm {} }
+}
+
+fn dec_bool(env: u64, term: u64) -> bool needs { Nif } fails { BadTerm } {
+    if term == Nif.atom(1) { return true }
+    if term != Nif.atom(2) { fail BadTerm {} }
+    false
+}
+
+fn dec_i8(env: u64, term: u64) -> i8 needs { Nif } fails { BadTerm } {
+    let out: i8 = 0
+    if Nif.get_i8(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+fn dec_i16(env: u64, term: u64) -> i16 needs { Nif } fails { BadTerm } {
+    let out: i16 = 0
+    if Nif.get_i16(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+fn dec_i32(env: u64, term: u64) -> i32 needs { Nif } fails { BadTerm } {
+    let out: i32 = 0
+    if Nif.get_i32(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+fn dec_i64(env: u64, term: u64) -> i64 needs { Nif } fails { BadTerm } {
+    let out: i64 = 0
+    if Nif.get_i64(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+fn dec_u8(env: u64, term: u64) -> u8 needs { Nif } fails { BadTerm } {
+    let out: u8 = 0
+    if Nif.get_u8(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+fn dec_u16(env: u64, term: u64) -> u16 needs { Nif } fails { BadTerm } {
+    let out: u16 = 0
+    if Nif.get_u16(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+fn dec_u32(env: u64, term: u64) -> u32 needs { Nif } fails { BadTerm } {
+    let out: u32 = 0
+    if Nif.get_u32(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+fn dec_u64(env: u64, term: u64) -> u64 needs { Nif } fails { BadTerm } {
+    let out: u64 = 0
+    if Nif.get_u64(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+fn dec_f32(env: u64, term: u64) -> f32 needs { Nif } fails { BadTerm } {
+    let out: f32 = 0.0
+    if Nif.get_f32(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+fn dec_f64(env: u64, term: u64) -> f64 needs { Nif } fails { BadTerm } {
+    let out: f64 = 0.0
+    if Nif.get_f64(env, term, mut out) == 0 { fail BadTerm {} }
+    out
+}
+

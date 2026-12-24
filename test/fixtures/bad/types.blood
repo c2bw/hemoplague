@@ -1,0 +1,10 @@
+namespace bad
+
+pub enum Failure { Bad }
+
+pub fn add(a: i32, b: i64) -> i64 { b }
+pub fn wrong_result(a: i64) -> i32 { 1 }
+priv fn hidden(a: i64) -> i64 { a }
+pub fn failing(a: i64) -> i64 fails { Failure } { if a == 0 { fail Failure.Bad }; a }
+pub fn writes(mut a: [u8]) -> i64 { a[0] = 1; 1 }
+pub fn clock() -> i64 needs { std.sys.Clock } { let t = std.sys.Clock.now(); 1 }
