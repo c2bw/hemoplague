@@ -83,7 +83,7 @@ defmodule Hemoplague.CompileErrorSourceTest do
           "`unsupported.a` is generic",
           "`unsupported.b` takes or returns a function",
           "`unsupported.c` has an array of fixed size. Use a `Vec`",
-          "`unsupported.d` returns the resource `unsupported.Handle` inside another type",
+          "`unsupported.d` returns the resource `unsupported.Handle` in a `Map`",
           "`unsupported.e` takes an `Option` inside an `Option`, as both would be nil",
           "`unsupported.f` uses the generic type `unsupported.Pair`",
           "`unsupported.g` has several error types in `fails`",
@@ -92,6 +92,11 @@ defmodule Hemoplague.CompileErrorSourceTest do
         ] do
       assert error.description =~ reason
     end
+  end
+
+  test "a resource that threads cannot share is refused" do
+    error = compile_error("source: \"test/fixtures/bad/unshared.blood\"", "")
+    assert error.description =~ "contains something that threads cannot share"
   end
 
   test "an error in Blood code is reported at its place in the source" do

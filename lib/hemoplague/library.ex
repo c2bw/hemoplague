@@ -118,7 +118,7 @@ defmodule Hemoplague.Library do
       {_, {:ok, message}} ->
         type = meaning(message, parent(service), state)
 
-        if reason = no_part(type, state.types, []),
+        if reason = no_part(type, state.types, [:message]),
           do: throw({:unsupported, "sends #{reason}"})
 
         {:sender, service, type}
@@ -177,6 +177,7 @@ defmodule Hemoplague.Library do
   defp opaque("std.bigint.BigInt"), do: :integer
   defp opaque("beam.Pid"), do: :pid
   defp opaque("beam.Term"), do: :term
+  defp opaque("beam.Value"), do: :value
   defp opaque("beam.Iodata"), do: :iodata
   defp opaque(_), do: nil
 
@@ -405,7 +406,7 @@ defmodule Hemoplague.Library do
 
   defp meaning({:name, name, arguments}, ns, state) do
     case {builtin(name) || opaque(name), Enum.map(arguments, &meaning(&1, ns, state))} do
-      {type, []} when type in [:integer, :pid, :term, :iodata] -> type
+      {type, []} when type in [:integer, :pid, :term, :value, :iodata] -> type
       {"str", []} -> :string
       {"Vec", [:u8]} -> :binary
       {"Vec", [type]} -> {:list, type}
@@ -454,14 +455,17 @@ defmodule Hemoplague.Library do
 
   defp no_result(type, types), do: no_success(type, types)
 
-  # Results may own a resource: as such, or in an `Option`, or in the `Ok` of a `Result`.
   defp no_success(:unit, _), do: nil
-  defp no_success({:resource, _}, _), do: nil
-  defp no_success({:option, {:resource, _}}, _), do: nil
   defp no_success(type, types), do: no_part(type, types, [])
 
   defp no_part({:result, _, _}, _, _), do: "a `Result` inside another type"
   defp no_part(type, types, seen), do: no_type(type, types, seen, &no_part/3)
+
+  defp bare_resource?(%{kind: :enum, variants: variants}, types),
+    do:
+      Enum.any?(for(%{payload: {:bare, type}} <- variants, do: type), &Type.resource?(&1, types))
+
+  defp bare_resource?(_, _), do: false
 
   defp no_type(type, types, seen, check) do
     inside = fn name ->
@@ -479,11 +483,23 @@ defmodule Hemoplague.Library do
         cond do
           types[name].kind == :unsupported -> types[name].reason
           name in seen -> "the recursive type `#{name}`"
-          true -> inside.(name)
+          reason = inside.(name) -> reason
+          bare_resource?(types[name], types) -> "a resource in `#{name}`, which is :untagged"
+          true -> nil
         end
 
       {:resource, name} ->
-        if seen != [], do: "the resource `#{name}` inside another type"
+        # What is converted from a view cannot give a resource away.
+        place =
+          Enum.find_value(seen, fn
+            :map -> "a `Map`"
+            :result -> "an error"
+            :message -> "a message"
+            view when view in [:view, :list_view] -> "a view"
+            _ -> nil
+          end)
+
+        if place, do: "the resource `#{name}` in #{place}"
 
       type when is_tuple(type) ->
         inside.(elem(type, 0))

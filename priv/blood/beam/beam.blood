@@ -26,3 +26,35 @@ pub fn pid_raw(pid: Pid) -> u64 { pid.raw }
 pub fn term_from_data(move data: Vec<u8>) -> Term needs { std.Unsafe } { Term { data: move data } }
 /// For Hemoplague only.
 pub fn term_data(term: Term) -> [u8] { term.data }
+
+/// Any Erlang term, taken apart. Lists that do not end in a list, bit strings, functions,
+/// references and ports are `Other`.
+pub enum Value {
+    Nil,
+    Bool(bool),
+    Atom(str),
+    Int(i64),
+    /// An integer beyond 64 bits.
+    BigInt(std.bigint.BigInt),
+    Float(f64),
+    /// A binary of valid UTF-8.
+    Text(str),
+    /// Any other binary.
+    Bytes(Vec<u8>),
+    List(Vec<Value>),
+    Tuple(Vec<Value>),
+    Map(Vec<(Value, Value)>),
+    Pid(Pid),
+    Other(Term),
+}
+
+/// The value in a map under a key that is an atom or a string.
+pub fn Value.at(map: Value, name: str) -> Option<view Value> {
+    if map is .Map(entries) {
+        for i in 0..entries.len() {
+            let found = match entries[i].0 { .Atom(key) => key == name, .Text(key) => key == name, _ => false }
+            if found { return .Some(entries[i].1) }
+        }
+    }
+    .None
+}

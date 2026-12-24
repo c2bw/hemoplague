@@ -44,7 +44,9 @@ Only the two exception modules are used at runtime.
 | Initialization | None needed. Threads register themselves at their first allocation. Library builds install no signal handlers. |
 | Shutdown | None offered. A destructor stays registered with every thread that allocated. |
 | Traps | Each export is a `setjmp` boundary. A trap jumps to it, returns zero and leaves a code and a message for the thread. **Live heap memory leaks.** |
-| Owned values behind handles | `std.hot.box_*`, a table of 65,536 slots per library. A lease that traps never frees its slot. A value that was *taken* can be replaced on the same thread. |
+| Owned values behind handles | `std.hot.box_*`, a table of 65,536 slots per library. A lease that traps never frees its slot. |
+| Sharing between threads | Values have no hidden reference counts and are never copied on write, so several threads can read one. `std.sync.Shared` counts its owners atomically. The compiler refuses types that are not `Shareable`. |
+| Stack | Recursion is not checked. Converting nested terms overflows a dirty scheduler at 425 levels, and at 143 with `optimize: 0`. |
 | Permissions | A package without `ffi` cannot use C, `std.Unsafe` or a system service. |
 | Metadata | `blood show --json --sig --docs 'math.*'` lists signatures, fields, variants and docs. It takes about two seconds for any source, as the compiler analyses its standard library each time. |
 | Reproducibility | The same input gives the same bytes, in any directory. |
@@ -58,9 +60,13 @@ Only the two exception modules are used at runtime.
 
 **Signatures come from the compiler.** We ask it once per change of a source and keep the answer in `_build`. Parsing Blood ourselves would mean to follow a language that changes with every release.
 
-**Resources are taken, not leased.** The value moves out of its box for a call and back after it. The box holds an `Option`, so that after a trap the slot can be filled with `.None` and freed. With Blood's leases, 65,536 traps would have used up the table for good. We tried.
+**Resources live in `Shared` cells.** Blood hides the pointers of its values, so something on its side must own them. One slot for each value would limit a library to 65,536 resources. Instead, a slot holds a `std.SlotMap` of `std.sync.Shared` cells, and the resource in the VM knows its key. A read takes a share of the cell, which costs an atomic increment, and then works without any table. A call with `mut` or `move` takes the value out and may put it back. No user code runs while a table is in use, so a trap cannot block one. There are 32 tables for each type to keep threads apart.
 
-**A lock in C for each resource.** Blood reports a value in use as busy. The lock turns that into waiting, and `enif_schedule_nif` moves the wait to a dirty scheduler.
+**A read/write lock in C for each resource.** Blood has no lock that we could wait for without blocking a scheduler. With ours, `enif_schedule_nif` moves the wait to a dirty scheduler. Compared to one call at a time, 24 processes that each copied 1,000 strings from one resource took 6 instead of 118 µs per call. Very short reads of one resource by many processes became slower, 2.8 instead of 1.9 µs, as they compete for the lock itself.
+
+**Resources inside other types are found first.** Generated code checks the whole argument and lists its resources before any lock is taken. So a wrong element at the end of a list leaves the resources before it alone, and all locks are taken together, in order.
+
+**A limit for the depth of terms.** `beam.Value` is converted by recursion. The limit of 64 levels needs less than half of the smallest stack.
 
 **Generated Blood exports.** We could ask users to write `@export`. Generating it instead has three benefits: sources stay free of boilerplate; the Blood compiler checks each export against the real function, so a wrong type cannot become an ABI mismatch; and the exports live in a package of their own, so the user's package needs no `ffi` permission.
 
@@ -94,7 +100,4 @@ Only the two exception modules are used at runtime.
 
 ## Not done yet
 
-In the order that seems most useful:
-
-1. More than 65,536 resources in a library.
-2. Running code in a separate process.
+Running code in a separate process.

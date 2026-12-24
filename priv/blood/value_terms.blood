@@ -1,0 +1,108 @@
+// Conversion of `beam.Value`. The limit keeps a deeply nested term from exhausting the stack. That of
+// a dirty scheduler has 320 KB by default, and overflows at 143 levels without optimization.
+
+priv const MAX_DEPTH: u64 = 64
+
+fn dec_value(env: u64, term: u64) -> beam.Value needs { Nif, std.Unsafe } fails { BadTerm } { value_from(env, term, 0)? }
+
+fn value_from(env: u64, term: u64, depth: u64) -> beam.Value needs { Nif, std.Unsafe } fails { BadTerm } {
+    if depth > MAX_DEPTH { fail BadTerm {} }
+    match Nif.term_type(env, term) {
+        1 => {
+            if term == Nif.atom(0) { return .Nil }
+            if term == Nif.atom(1) { return .Bool(true) }
+            if term == Nif.atom(2) { return .Bool(false) }
+            return .Atom(dec_string(env, Nif.atom_name(env, term))?)
+        }
+        2 => {
+            if Nif.binary_size(env, term) >= 0 {
+                let data = dec_binary(env, term)?
+                let text = try { Option<str>.Some(std.text.from_utf8(data)?) } catch { std.Malformed { .. } => .None }
+                if move text is .Some(valid) { return .Text(move valid) }
+                return .Bytes(move data)
+            }
+        }
+        3 => { return .Float(dec_f64(env, term)?) }
+        5 => {
+            let small: i64 = 0
+            if Nif.get_i64(env, term, mut small) != 0 { return .Int(small) }
+            return .BigInt(dec_integer(env, term)?)
+        }
+        6 => {
+            let n = Nif.list_length(env, term)
+            if n >= 0 {
+                let cells: Vec<u64> = Vec.filled<u64>(n.to_u64(), 0)
+                Nif.list_items(env, term, mut cells)
+                return .List(values_from(env, cells, depth)?)
+            }
+        }
+        7 => {
+            let n = Nif.map_size(env, term).to_u64()
+            let keys: Vec<u64> = Vec.filled<u64>(n, 0)
+            let values: Vec<u64> = Vec.filled<u64>(n, 0)
+            if Nif.map_entries(env, term, mut keys, mut values) == 0 { fail BadTerm {} }
+            let out: Vec<(beam.Value, beam.Value)> = Vec.with_capacity<(beam.Value, beam.Value)>(n)
+            for i in 0..n { out.push((value_from(env, keys[i], depth + 1)?, value_from(env, values[i], depth + 1)?)) }
+            return .Map(move out)
+        }
+        8 => {
+            let raw: u64 = 0
+            if Nif.get_pid(env, term, mut raw) != 0 { return .Pid(beam.pid_from_raw(raw)) }
+        }
+        11 => {
+            let cells: Vec<u64> = Vec.filled<u64>(Nif.tuple_size(env, term), 0)
+            if Nif.get_tuple(env, term, mut cells) == 0 { fail BadTerm {} }
+            return .Tuple(values_from(env, cells, depth)?)
+        }
+        _ => {}
+    }
+    .Other(dec_term(env, term)?)
+}
+
+fn values_from(env: u64, cells: [u64], depth: u64) -> Vec<beam.Value> needs { Nif, std.Unsafe } fails { BadTerm } {
+    let out: Vec<beam.Value> = Vec.with_capacity<beam.Value>(cells.len())
+    for i in 0..cells.len() { out.push(value_from(env, cells[i], depth + 1)?) }
+    out
+}
+
+fn enc_value(env: u64, x: view beam.Value) -> u64 needs { Nif } fails { Stop } { value_to(env, x, 0)? }
+
+fn value_to(env: u64, x: view beam.Value, depth: u64) -> u64 needs { Nif } fails { Stop } {
+    if depth > MAX_DEPTH { fail Stop { code: -6 } }
+    match x {
+        .Nil => Nif.atom(0),
+        .Bool(b) => if b { Nif.atom(1) } else { Nif.atom(2) },
+        .Atom(name) => {
+            // Atoms are never freed, so Blood code cannot make new ones.
+            let term = Nif.find_atom(env, name)
+            if term == 0 { fail Stop { code: -4 } }
+            term
+        }
+        .Int(n) => Nif.make_i64(env, n),
+        .BigInt(n) => enc_integer(env, n),
+        .Float(f) => enc_f64(env, f)?,
+        .Text(text) => Nif.make_binary(env, text),
+        .Bytes(data) => Nif.make_binary(env, data),
+        .List(xs) => Nif.make_list(env, values_to(env, xs, depth)?),
+        .Tuple(xs) => Nif.make_tuple(env, values_to(env, xs, depth)?),
+        .Map(entries) => {
+            let n = entries.len()
+            let keys: Vec<u64> = Vec.filled<u64>(n, 0)
+            let values: Vec<u64> = Vec.filled<u64>(n, 0)
+            for i in 0..n {
+                keys[i] = value_to(env, entries[i].0, depth + 1)?
+                values[i] = value_to(env, entries[i].1, depth + 1)?
+            }
+            Nif.make_map(env, keys, values)
+        }
+        .Pid(pid) => beam.pid_raw(pid),
+        .Other(term) => Nif.unpack(env, beam.term_data(term)),
+    }
+}
+
+fn values_to(env: u64, xs: [beam.Value], depth: u64) -> Vec<u64> needs { Nif } fails { Stop } {
+    let out: Vec<u64> = Vec.filled<u64>(xs.len(), 0)
+    for i in 0..xs.len() { out[i] = value_to(env, xs[i], depth + 1)? }
+    out
+}
+

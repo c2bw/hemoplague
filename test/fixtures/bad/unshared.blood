@@ -1,0 +1,5 @@
+namespace unshared
+
+pub struct Handle { priv n: std.cell.Cell<u64> }
+
+pub fn make() -> Handle { Handle { n: std.cell.Cell.new<u64>(1) } }

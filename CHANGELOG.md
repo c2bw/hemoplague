@@ -8,6 +8,7 @@ First version, for Blood 0.0.22 on Linux and macOS on Apple silicon.
 
 - `use Hemoplague` builds NIFs from Blood sources during `mix compile`, and binds every public function with its documentation and typespec. `native` selects, renames and schedules functions.
 - `beam.Pid`, `beam.Term`, `beam.Iodata` and integers of any size.
+- `beam.Value`, a term that Blood code can look into.
 - Typed messages to processes through a Blood service.
 - `schedule: :thread` and `Hemoplague.Job` for work in the background, with cancellation.
 - `raise: true`, Elixir exceptions as Blood errors, and enums without tags.
@@ -18,7 +19,7 @@ First version, for Blood 0.0.22 on Linux and macOS on Apple silicon.
 - Precompiled libraries: the option `:precompiled` and `mix hemoplague.precompile`.
 - Integers, floats, booleans, strings, binaries, lists, maps, tuples, structs, enums, refined numbers, `Option` and `Result`.
 - `fails` arrives as `{:error, reason}`.
-- Resources: Blood structs with private fields live behind a reference.
+- Resources: Blood structs with private fields live behind a reference, also inside lists, tuples, structs and enums. Any number of calls can read one at the same time.
 - Blood traps raise `Hemoplague.TrapError`.
 - `schedule: :dirty_cpu`.
 - `mix hemoplague.doctor`.

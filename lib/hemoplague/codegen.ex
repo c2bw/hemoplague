@@ -11,8 +11,10 @@ defmodule Hemoplague.Codegen do
   #    0  success
   #    N  argument N does not fit its type
   #   -1  a float in the result is NaN or infinite
-  #   -2  there are too many resources
   #   -3  the term is the reason of an exception
+  #   -4  the result has an atom that does not exist
+  #   -5  a resource is gone, because another call that read it at the same time trapped
+  #   -6  the result is nested too deeply
 
   alias Hemoplague.{Native, Type}
   import Hemoplague.Type, only: [is_integer_type: 1, is_float_type: 1, is_number_type: 1]
@@ -73,8 +75,9 @@ defmodule Hemoplague.Codegen do
       namespace: namespace,
       types: types,
       terms?: terms != [] or Enum.any?(natives, &(&1.schedule == :thread)),
-      integers?: :integer in used,
-      beam?: needs != [] or Enum.any?([:pid, :term, :iodata], &(&1 in used)),
+      integers?: :integer in used or :value in used,
+      values?: :value in used,
+      beam?: needs != [] or Enum.any?([:pid, :term, :value, :iodata], &(&1 in used)),
       senders: index(senders),
       decoders: index(Enum.filter(decoders, &helper?/1)),
       encoders: index(Enum.filter(encoders, &helper?/1)),
@@ -117,13 +120,28 @@ defmodule Hemoplague.Codegen do
       for {file, true} <- [
             {"terms", plan.terms?},
             {"integer_terms", plan.integers?},
-            {"beam_terms", plan.beam?}
+            {"beam_terms", plan.beam?},
+            {"value_terms", plan.values?}
           ] do
         File.read!(Application.app_dir(:hemoplague, "priv/blood/#{file}.blood"))
       end,
       for({name, index} <- in_order(plan.resources), do: resource(name, index)),
       for({type, index} <- in_order(plan.decoders), do: decoder(type, index, plan)),
-      for({type, index} <- in_order(plan.encoders), do: encoder(type, index, plan)),
+      for(
+        {type, index} <- in_order(plan.encoders),
+        not Type.resource?(type, plan.types),
+        do: encoder(type, index, plan)
+      ),
+      for(
+        {type, index} <- in_order(plan.decoders),
+        Type.resource?(type, plan.types),
+        do: [scanner(type, index, plan), returner(type, index, plan)]
+      ),
+      for(
+        {type, index} <- in_order(plan.encoders),
+        Type.resource?(type, plan.types),
+        do: giver(type, index, plan)
+      ),
       for({sender, index} <- in_order(plan.senders), do: sender(sender, index, plan)),
       for({native, index} <- Enum.with_index(natives), do: export(native, index, plan))
     ])
@@ -131,45 +149,376 @@ defmodule Hemoplague.Codegen do
 
   defp in_order(index), do: Enum.sort_by(index, &elem(&1, 1))
 
-  # A box lives in a table of the Blood runtime. `hold` moves the value out of it for one call and
-  # `put` moves it back. A trap in between leaves the box empty, so nobody sees a half-changed
-  # value, and `drop` can still free the box: on the same thread, by filling it with `.None`.
-  # That is why the box holds an `Option`. Blood's leases cannot be freed after a trap.
+  # The values of a type are in tables, see hemoplague_terms.h. A table is locked only while one of
+  # these functions looks something up. A call that reads gets a share of the value, so any number
+  # of them can run at once. A call that changes or consumes it takes the value out and may put it
+  # back. After a trap in between, the resource has no value, so nobody sees a half-changed one.
   defp resource(name, index) do
-    box = "Option<#{name}>"
+    cell = "std.sync.Shared<#{name}>"
+    table = "std.SlotMap<#{cell}>"
 
     """
-    priv const KEY#{index}: std.hot.BoxKey<#{box}> = std.hot.box_key<#{box}>()
-    fn box#{index}(env: u64, move x: #{name}) -> u64 needs { Nif } fails { Stop } {
-        match std.hot.try_box_new_shared_with_key<#{box}>(.Some(move x), KEY#{index}) {
-            .Ok(handle) => {
-                let term = Nif.make_resource(env, #{index}, handle)
-                if term == 0 {
-                    let _ = std.hot.try_box_drop<#{box}>(handle)
-                    fail Stop { code: -2 }
-                }
-                term
-            }
-            .Err(_) => fail Stop { code: -2 },
+    priv const TABLE#{index}: std.hot.BoxKey<#{table}> = std.hot.box_key<#{table}>()
+    @export("hp_table#{index}") pub fn table#{index}() -> u64 {
+        match std.hot.try_box_new_shared_with_key<#{table}>(std.SlotMap.new<#{cell}>(), TABLE#{index}) {
+            .Ok(handle) => handle,
+            .Err(table) => { for cell in move table.into_values() { std.sync.Shared.release(move cell) }; 0 }
         }
     }
-    fn hold#{index}(handle: u64) -> #{name} {
-        if std.hot.try_box_take<#{box}>(handle) is .Some(held) && held is .Some(value) { return value }
-        assert false
-        hold#{index}(handle)
+    fn remove#{index}(resource: u64) -> Option<#{cell}> needs { Nif } {
+        let table = Nif.enter(resource)
+        let found = match std.SlotMap.Key.from_raw<#{cell}>(Nif.key(resource)) {
+            .None => Option<#{cell}>.None,
+            .Some(key) => std.hot.with_box_mut<#{table}, Option<#{cell}>>(table, { mut t => t.remove(key) })
+        }
+        Nif.leave(resource, 0)
+        found
     }
-    fn put#{index}(handle: u64, move x: #{name}) { let _ = std.hot.try_box_put<#{box}>(handle, .Some(move x)) }
-    fn take#{index}(handle: u64) -> #{name} {
-        if std.hot.try_box_into_inner<#{box}>(handle) is .Some(held) && held is .Some(value) { return value }
-        assert false
-        take#{index}(handle)
+    fn read#{index}(resource: u64) -> #{cell} needs { Nif } fails { Stop } {
+        let table = Nif.enter(resource)
+        let raw = Nif.key(resource)
+        let found = match std.SlotMap.Key.from_raw<#{cell}>(raw) {
+            .None => Option<#{cell}>.None,
+            .Some(key) => std.hot.with_box<#{table}, Option<#{cell}>>(table, { t =>
+                match t.get_view(key) { .Some(cell) => Option<#{cell}>.Some(cell.share()), .None => Option<#{cell}>.None }
+            })
+        }
+        Nif.leave(resource, raw)
+        match move found { .Some(cell) => cell, .None => fail Stop { code: -5 } }
     }
-    @export("hp_drop#{index}") pub fn drop#{index}(handle: u64) {
-        let _ = std.hot.try_box_put<#{box}>(handle, .None)
-        let _ = std.hot.try_box_drop<#{box}>(handle)
+    // The caller has the resource for itself and knows that it has a value.
+    fn take#{index}(resource: u64) -> #{name} needs { Nif } {
+        match move remove#{index}(resource) {
+            .Some(cell) => match std.sync.Shared.try_unwrap(move cell) {
+                .Ok(x) => x,
+                .Err(cell) => { std.sync.Shared.release(move cell); assert false; take#{index}(resource) }
+            },
+            .None => { assert false; take#{index}(resource) }
+        }
+    }
+    fn put#{index}(resource: u64, move x: #{name}) needs { Nif } {
+        let cell = std.sync.Shared.new<#{name}>(move x)
+        let table = Nif.enter(resource)
+        let raw = std.hot.with_box_mut<#{table}, u64>(table, { mut t => t.insert(move cell).raw() })
+        Nif.leave(resource, raw)
+    }
+    fn box#{index}(env: u64, move x: #{name}) -> u64 needs { Nif } {
+        let resource = Nif.new_resource(#{index})
+        put#{index}(resource, move x)
+        Nif.resource_term(env, resource)
+    }
+    @export("hp_drop#{index}") pub fn drop#{index}(resource: u64) {
+        provide { Nif } {
+            match move remove#{index}(resource) { .Some(cell) => std.sync.Shared.release(move cell), .None => {} }
+        }
     }
 
     """
+  end
+
+  # ---- Resources inside other types ----
+  #
+  # Three functions for each such type. A scanner checks a term completely and tells C about its
+  # resources, which then get locked together. After that the decoder cannot fail and takes the
+  # values out. If the function did not consume them, a returner walks through the term and the value
+  # side by side and puts them back. A giver encodes a result and moves its resources to Elixir.
+
+  defp scanner(type, index, plan) do
+    """
+    fn scan#{index}(env: u64, call: u64, term: u64) needs { #{services(plan)} } fails { BadTerm } {
+    #{type |> parts("term", plan) |> scan_body(plan) |> indent()}
+    }
+    """
+  end
+
+  defp scan_body({:each, type}, plan) do
+    """
+    let n = Nif.list_length(env, term)
+    if n < 0 { fail BadTerm {} }
+    let cells: Vec<u64> = Vec.filled<u64>(n.to_u64(), 0)
+    Nif.list_items(env, term, mut cells)
+    for i in 0..cells.len() { #{scan(type, "cells[i]", plan)} }
+    """
+  end
+
+  defp scan_body({:cases, cases, otherwise}, plan) do
+    [
+      for %{setup: setup, test: test, inner: inner, parts: parts} <- cases do
+        [
+          setup,
+          "if #{test} {\n",
+          if(inner,
+            do: "    #{inner.setup}    if !(#{inner.test}) { fail BadTerm {} }\n",
+            else: ""
+          ),
+          Enum.map(parts, fn {type, term} -> scan(type, term, plan) <> "\n" end),
+          "    return\n}\n"
+        ]
+      end,
+      otherwise
+    ]
+    |> IO.iodata_to_binary()
+  end
+
+  defp scan({:resource, name}, term, plan),
+    do: "if Nif.collect(env, call, #{term}, #{plan.resources[name]}) == 0 { fail BadTerm {} }"
+
+  defp scan(type, term, plan) do
+    if Type.resource?(type, plan.types),
+      do: "scan#{plan.decoders[type]}(env, call, #{term})?",
+      else: "let _ = #{decode(type, term, plan)}"
+  end
+
+  # How a term is taken apart: `{:each, type}` for lists, or the cases of the term, each with a
+  # condition and the terms inside. `pattern` is the value in Blood.
+  defp parts({:list, type}, _, _), do: {:each, type}
+
+  defp parts({:option, type}, term, plan) do
+    {:cases,
+     [
+       %{
+         setup: "",
+         test: "#{term} == #{atom(plan, nil)}",
+         inner: nil,
+         parts: [],
+         pattern: ".None",
+         names: []
+       },
+       %{
+         setup: "",
+         test: "#{term} != #{atom(plan, nil)}",
+         inner: nil,
+         parts: [{type, term}],
+         pattern: ".Some(v0)",
+         names: ["v0"]
+       }
+     ], ""}
+  end
+
+  defp parts({:tuple, types}, term, _) do
+    {:cases,
+     [
+       Map.merge(tuple_part("t", types, term, 0), %{
+         pattern: "(#{Enum.join(value_names(types), ", ")})",
+         names: value_names(types)
+       })
+     ], "fail BadTerm {}"}
+  end
+
+  defp parts({:struct, name}, term, plan) do
+    %{fields: fields} = struct = plan.types[name]
+
+    {:cases,
+     [
+       Map.merge(shape_part("f", fields, struct, term, plan), %{
+         pattern: "#{name} { #{field_pattern(fields)} }",
+         names: value_names(fields)
+       })
+     ], "fail BadTerm {}"}
+  end
+
+  defp parts({:enum, name}, term, plan) do
+    cases =
+      for {variant, index} <- Enum.with_index(plan.types[name].variants) do
+        tag = atom(plan, variant.atom)
+
+        case variant.payload do
+          :none ->
+            %{
+              setup: "",
+              test: "#{term} == #{tag}",
+              inner: nil,
+              parts: [],
+              pattern: ".#{variant.name}",
+              names: []
+            }
+
+          {:positional, types} ->
+            part = tuple_part("t#{index}", types, term, 1)
+
+            %{
+              part
+              | test: part.test <> " && t#{index}[0] == #{tag}"
+            }
+            |> Map.merge(%{
+              pattern: ".#{variant.name}(#{Enum.join(value_names(types), ", ")})",
+              names: value_names(types)
+            })
+
+          {:named, fields} ->
+            tuple = tuple_part("t#{index}", [:term], term, 1)
+            shape = shape_part("f", fields, fields, "t#{index}[1]", plan)
+
+            %{
+              setup: tuple.setup,
+              test: tuple.test <> " && t#{index}[0] == #{tag}",
+              inner: shape,
+              parts: shape.parts,
+              pattern: ".#{variant.name} { #{field_pattern(fields)} }",
+              names: value_names(fields)
+            }
+        end
+      end
+
+    {:cases, cases, "fail BadTerm {}"}
+  end
+
+  defp tuple_part(variable, types, term, skip) do
+    size = length(types) + skip
+
+    %{
+      setup: "let #{variable}: [u64; #{size}] = [0; #{size}]\n",
+      test: "Nif.get_tuple(env, #{term}, mut #{variable}) != 0",
+      inner: nil,
+      parts:
+        types
+        |> Enum.with_index(skip)
+        |> Enum.map(fn {type, i} -> {type, "#{variable}[#{i}]"} end)
+    }
+  end
+
+  defp shape_part(variable, fields, shape, term, plan) do
+    size = length(fields)
+
+    %{
+      setup: "let #{variable}: [u64; #{size}] = [0; #{size}]\n",
+      test: "Nif.get_shape(env, #{term}, #{plan.shapes[shape(shape)]}, mut #{variable}) != 0",
+      inner: nil,
+      parts:
+        fields |> Enum.with_index() |> Enum.map(fn {f, i} -> {f.type, "#{variable}[#{i}]"} end)
+    }
+  end
+
+  defp value_names(list), do: list |> Enum.with_index() |> Enum.map(fn {_, i} -> "v#{i}" end)
+
+  defp field_pattern(fields),
+    do:
+      fields
+      |> Enum.zip(value_names(fields))
+      |> Enum.map_join(", ", fn {f, v} -> "#{f.name}: #{v}" end)
+
+  defp returner(type, index, plan) do
+    """
+    fn back#{index}(env: u64, term: u64, move x: #{Type.blood(type)}) needs { Nif } {
+    #{type |> parts("term", plan) |> back_body(plan) |> indent()}
+    }
+    """
+  end
+
+  defp back_body({:each, type}, plan) do
+    """
+    let cells: Vec<u64> = Vec.filled<u64>(x.len(), 0)
+    Nif.list_items(env, term, mut cells)
+    let i: u64 = 0
+    for v in move x {
+        #{back(type, "cells[i]", "v", plan)}
+        i += 1
+    }
+    """
+  end
+
+  defp back_body({:cases, cases, _}, plan) do
+    arms =
+      for part <- cases do
+        used =
+          for {{type, _}, name} <- Enum.zip(part.parts, part.names), into: %{}, do: {name, type}
+
+        # The value was made from this term, so the test holds.
+        body =
+          for {{type, term}, name} <- Enum.zip(part.parts, part.names),
+              Type.resource?(type, plan.types),
+              do: "            " <> back(type, term, name, plan) <> "\n"
+
+        pattern = hide(part.pattern, used, plan)
+
+        if body == [],
+          do: "    #{pattern} => {}\n",
+          else: [
+            "    #{pattern} => {\n        #{part.setup}        if #{part.test} {\n",
+            if(part.inner,
+              do: "    #{part.inner.setup}    let _ = #{part.inner.test}\n",
+              else: ""
+            ),
+            body,
+            "        }\n    }\n"
+          ]
+      end
+
+    IO.iodata_to_binary(["match move x {\n", arms, "}"])
+  end
+
+  # Blood wants a name or `_` for each value, and drops the latter.
+  defp hide(pattern, used, plan) do
+    Enum.reduce(used, pattern, fn {name, type}, pattern ->
+      if Type.resource?(type, plan.types),
+        do: pattern,
+        else: String.replace(pattern, ~r/\b#{name}\b/, "_")
+    end)
+  end
+
+  defp back({:resource, name}, term, value, plan),
+    do:
+      "put#{plan.resources[name]}(Nif.resource(env, #{term}, #{plan.resources[name]}), move #{value})"
+
+  defp back(type, term, value, plan),
+    do: "back#{plan.decoders[type]}(env, #{term}, move #{value})"
+
+  defp giver(type, index, plan) do
+    """
+    fn give#{index}(env: u64, move x: #{Type.blood(type)}) -> u64 needs { Nif } fails { Stop } {
+    #{type |> give_body(plan) |> indent()}
+    }
+    """
+  end
+
+  defp give_body({:list, type}, plan) do
+    """
+    let cells: Vec<u64> = Vec.with_capacity<u64>(x.len())
+    for v in move x { cells.push(#{encode_result(type, "v", plan)}) }
+    Nif.make_list(env, cells)
+    """
+  end
+
+  defp give_body(type, plan) do
+    {:cases, cases, _} = parts(type, "term", plan)
+
+    arms =
+      for part <- cases do
+        values =
+          for {{type, _}, name} <- Enum.zip(part.parts, part.names),
+              do: encode_result(type, name, plan)
+
+        "    #{part.pattern} => #{give_term(type, part.pattern, values, plan)},\n"
+      end
+
+    IO.iodata_to_binary(["match move x {\n", arms, "}"])
+  end
+
+  defp give_term({:option, _}, ".None", _, plan), do: atom(plan, nil)
+  defp give_term({:option, _}, _, [value], _), do: value
+
+  defp give_term({:tuple, _}, _, values, _),
+    do: "Nif.make_tuple(env, [#{Enum.join(values, ", ")}])"
+
+  defp give_term({:struct, name}, _, values, plan),
+    do:
+      "Nif.make_shape(env, #{plan.shapes[shape(plan.types[name])]}, [#{Enum.join(values, ", ")}])"
+
+  defp give_term({:enum, name}, "." <> pattern, values, plan) do
+    [variant] = Regex.run(~r/\A\w+/, pattern)
+    %{atom: tag, payload: payload} = Enum.find(plan.types[name].variants, &(&1.name == variant))
+
+    case payload do
+      :none ->
+        atom(plan, tag)
+
+      {:positional, _} ->
+        "Nif.make_tuple(env, [#{Enum.join([atom(plan, tag) | values], ", ")}])"
+
+      {:named, fields} ->
+        shape = "Nif.make_shape(env, #{plan.shapes[shape(fields)]}, [#{Enum.join(values, ", ")}])"
+        "Nif.make_tuple(env, [#{atom(plan, tag)}, #{shape}])"
+    end
   end
 
   # A float that is NaN has no term. Nothing but a trap can say so from here.
@@ -309,6 +658,10 @@ defmodule Hemoplague.Codegen do
       "#{field.name}: #{decode(field.type, "#{from}[#{i}]", plan)}"
     end)
   end
+
+  # Only after a scanner has accepted the term and C has locked the resource.
+  defp decode({:resource, name}, term, plan),
+    do: "take#{plan.resources[name]}(Nif.resource(env, #{term}, #{plan.resources[name]}))"
 
   defp decode(type, term, plan) do
     if helper?(type),
@@ -461,8 +814,11 @@ defmodule Hemoplague.Codegen do
       {:view, type} ->
         encode(type, x, plan)
 
+      :value ->
+        "enc_value(env, #{x})?"
+
       {:resource, name} ->
-        "box#{plan.resources[name]}(env, move #{x})?"
+        "box#{plan.resources[name]}(env, move #{x})"
 
       type ->
         "enc#{plan.encoders[type]}(env, #{x})?"
@@ -482,20 +838,20 @@ defmodule Hemoplague.Codegen do
             else:
               {"v", "Nif.make_tuple(env, [#{atom(plan, :ok)}, #{encode_result(ok, "v", plan)}])"}
 
-        "match #{move(ok)}#{x} { .Ok(#{pattern}) => #{success}, " <>
+        "match #{move(ok, plan)}#{x} { .Ok(#{pattern}) => #{success}, " <>
           ".Err(e) => Nif.make_tuple(env, [#{atom(plan, :error)}, #{encode(error, "e", plan)}]) }"
 
-      {:option, {:resource, _} = resource} ->
-        "match move #{x} { .None => #{atom(plan, nil)}, .Some(r) => #{encode(resource, "r", plan)} }"
+      {:resource, _} ->
+        encode(type, x, plan)
 
       type ->
-        encode(type, x, plan)
+        if Type.resource?(type, plan.types),
+          do: "give#{plan.encoders[type]}(env, move #{x})?",
+          else: encode(type, x, plan)
     end
   end
 
-  defp move({:resource, _}), do: "move "
-  defp move({:option, {:resource, _}}), do: "move "
-  defp move(_), do: ""
+  defp move(type, plan), do: if(Type.resource?(type, plan.types), do: "move ", else: "")
 
   defp export(native, index, plan) do
     if Native.direct?(native), do: direct(native, index, plan), else: term(native, index, plan)
@@ -523,24 +879,33 @@ defmodule Hemoplague.Codegen do
         "#{name}: #{if Type.direct?(parameter.type), do: Type.blood(parameter.type), else: "u64"}, "
       end)
 
-    # Resources come last: a call that is refused for another argument must not touch them.
-    decode =
-      for {{%{type: type}, name}, position} <- arguments,
-          not Type.direct?(type) and not match?({:resource, _}, type),
-          do:
-            "let v#{name} = try { #{decode(type, name, plan)} } catch { BadTerm {} => return #{position} }\n"
+    # Whether the call reads all of its resources and shares them with other calls.
+    shared? = held?(native, plan) and not alone?(native, plan)
 
-    hold =
-      for {{%{type: {:resource, type}} = parameter, name}, _} <- arguments do
-        if parameter.mode == :move,
-          do: "let v#{name} = take#{plan.resources[type]}(#{name})\n",
-          else: "let v#{name} = hold#{plan.resources[type]}(#{name})\n"
+    # Resources come last: a call that is refused for another argument must not touch them.
+    {late, early} =
+      arguments
+      |> Enum.reject(fn {{%{type: type}, _}, _} -> Type.direct?(type) end)
+      |> Enum.split_with(fn {{%{type: type}, _}, _} -> Type.resource?(type, plan.types) end)
+
+    decode =
+      for {{%{type: type}, name}, position} <- early ++ if(shared?, do: [], else: late) do
+        case type do
+          {:resource, resource} ->
+            "let v#{name} = take#{plan.resources[resource]}(#{name})\n"
+
+          _ ->
+            "let v#{name} = try { #{decode(type, name, plan)} } catch { BadTerm {} => return #{position} }\n"
+        end
       end
 
     restore =
-      for {{%{type: {:resource, type}, mode: mode}, name}, _} <- arguments,
-          mode != :move,
-          do: "put#{plan.resources[type]}(#{name}, move v#{name})\n"
+      for {{%{type: type, mode: mode}, name}, _} <- late, mode != :move and not shared? do
+        case type do
+          {:resource, resource} -> "put#{plan.resources[resource]}(#{name}, move v#{name})\n"
+          _ -> "back#{plan.decoders[type]}(env, #{name}, move v#{name})\n"
+        end
+      end
 
     values =
       for {{parameter, name}, _} <- arguments,
@@ -562,7 +927,7 @@ defmodule Hemoplague.Codegen do
           ok =
             if ok == :unit, do: {"_", atom(plan, :ok)}, else: {"v", encode_result(ok, "v", plan)}
 
-          {"match #{move(elem(native.result, 1))}result { .Ok(#{elem(ok, 0)}) => #{elem(ok, 1)}, " <>
+          {"match #{move(elem(native.result, 1), plan)}result { .Ok(#{elem(ok, 0)}) => #{elem(ok, 1)}, " <>
              ".Err(e) => { status = -3; #{encode(error, "e", plan)} } }", true}
 
         _ ->
@@ -576,16 +941,104 @@ defmodule Hemoplague.Codegen do
 
     status = if failure or result =~ ")?", do: "let status = 0i32\n", else: ""
     finish = if status == "", do: "0", else: "status"
-    body = IO.iodata_to_binary([decode, hold, call, status, encode, restore, finish])
+    body = IO.iodata_to_binary([decode, call, status, encode, restore, finish])
+
+    scan =
+      if Enum.any?(native.parameters, &nested?(&1.type, plan)) do
+        checks =
+          for {{%{type: type}, name}, position} <- arguments, nested?(type, plan) do
+            "try { scan#{plan.decoders[type]}(env, call, #{name})? } catch { BadTerm {} => return #{position} }\n"
+          end
+
+        """
+        @export("hp_s#{index}") pub fn s#{index}(env: u64, call: u64#{for {{%{type: type}, name}, _} <- arguments, nested?(type, plan), do: ", #{name}: u64"}) -> i32 {
+            provide { #{services(plan)} } {
+        #{checks |> IO.iodata_to_binary() |> indent() |> indent()}
+                0
+            }
+        }
+        """
+      else
+        ""
+      end
+
+    provided = Enum.join([services(plan) | Enum.map(native.needs, &layer(&1, plan))], ", ")
+
+    if shared? do
+      scan <> shared(native, index, plan, arguments, parameters, provided, body)
+    else
+      """
+      #{scan}@export("hp_f#{index}") pub fn f#{index}(env: u64, #{parameters}mut out: u64) -> i32 {
+          provide { #{provided} } {
+      #{body |> indent() |> indent()}
+          }
+      }
+      """
+    end
+  end
+
+  # A share of a value can only be used inside of `with`, so the call is a function of its own. Its
+  # result may be a view of the value, and is a term when it leaves.
+  defp shared(native, index, plan, arguments, parameters, provided, body) do
+    held =
+      for {{%{type: {:resource, name}}, a}, _} <- arguments, do: {a, name, plan.resources[name]}
+
+    typed =
+      Enum.map_join(arguments, "", fn {{%{type: type}, name}, _} ->
+        case type do
+          {:resource, resource} -> "v#{name}: #{resource}, "
+          _ -> "#{name}: #{if Type.direct?(type), do: Type.blood(type), else: "u64"}, "
+        end
+      end)
+
+    passed =
+      Enum.map_join(arguments, "", fn {{%{type: type}, name}, _} ->
+        if match?({:resource, _}, type), do: "v#{name}, ", else: "#{name}, "
+      end)
+
+    release = fn held ->
+      Enum.map_join(held, "", fn {a, _, _} -> "std.sync.Shared.release(move c#{a}); " end)
+    end
+
+    read =
+      for {{a, _, kind}, i} <- Enum.with_index(held) do
+        "let c#{a} = try { read#{kind}(#{a})? } catch { Stop { code } => { #{release.(Enum.take(held, i))}return code } }\n"
+      end
+
+    call =
+      List.foldr(held, "body#{index}(env, #{passed}mut out)", fn {a, _, _}, inner ->
+        "std.sync.Shared.with(c#{a}) { v#{a} => #{inner} }"
+      end)
+
+    needs =
+      Enum.map_join(native.needs, "", fn
+        :vm -> ", beam.Vm"
+        {:sender, service, _} -> ", #{service}"
+      end)
 
     """
+    fn body#{index}(env: u64, #{typed}mut out: u64) -> i32 needs { #{services(plan)}#{needs} } {
+    #{indent(body)}
+    }
     @export("hp_f#{index}") pub fn f#{index}(env: u64, #{parameters}mut out: u64) -> i32 {
-        provide { #{Enum.join([services(plan) | Enum.map(native.needs, &layer(&1, plan))], ", ")} } {
-    #{body |> indent() |> indent()}
+        provide { #{provided} } {
+    #{read |> IO.iodata_to_binary() |> indent() |> indent()}
+            let status: i32 = #{call}
+            #{release.(held)}
+            status
         }
     }
     """
   end
+
+  # Whether a call has resources, and whether it must have them for itself.
+  defp held?(native, plan), do: Enum.any?(native.parameters, &Type.resource?(&1.type, plan.types))
+
+  defp alone?(native, plan),
+    do: Enum.any?(native.parameters, &(&1.mode != :read or nested?(&1.type, plan)))
+
+  defp nested?({:resource, _}, _), do: false
+  defp nested?(type, plan), do: Type.resource?(type, plan.types)
 
   # Only code that holds `std.Unsafe` can make a `beam.Pid`. That is never the user's: Blood refuses
   # it to a package without `ffi`, even below this.
@@ -627,7 +1080,7 @@ defmodule Hemoplague.Codegen do
     #include "hemoplague.h"
     #{if plan.terms?, do: tables(plan)}
     /* Declared here and in Blood's own header: the C compiler refuses any difference. */
-    #{Enum.map_join(indexed, "\n", &prototype/1)}
+    #{Enum.map_join(indexed, "\n", &prototype(&1, plan))}
     #include "exports.h"
 
     #{Enum.map_join(indexed, "\n", &wrapper(&1, module, plan))}
@@ -673,7 +1126,9 @@ defmodule Hemoplague.Codegen do
     #{for {{module, _}, index} <- Enum.with_index(shapes), do: "    {#{plan.atoms[module]}, #{exception?(module)}, keys#{index}},\n"}    {0, false, NULL}};
 
     #define HP_RESOURCES #{length(resources)}
-    #{for index <- 0..(length(resources) - 1)//1, do: "extern void hp_drop#{index}(uint64_t);\n"}static void (*const hp_drops[HP_RESOURCES + 1])(uint64_t) = {
+    #{for index <- 0..(length(resources) - 1)//1, do: "extern void hp_drop#{index}(uint64_t);\nextern uint64_t hp_table#{index}(void);\n"}HP_UNUSED static uint64_t (*const hp_tables[HP_RESOURCES + 1])(void) = {
+        #{for index <- 0..(length(resources) - 1)//1, do: "hp_table#{index}, "}NULL};
+    static void (*const hp_drops[HP_RESOURCES + 1])(uint64_t) = {
         #{for index <- 0..(length(resources) - 1)//1, do: "hp_drop#{index}, "}NULL};
     static const char *const hp_resource_names[HP_RESOURCES + 1] = {
         #{for name <- resources, do: "\"#{name}\", "}NULL};
@@ -684,7 +1139,7 @@ defmodule Hemoplague.Codegen do
 
   defp exception?(module), do: module != nil and is_map_key(module.__struct__(), :__exception__)
 
-  defp prototype({native, index}) do
+  defp prototype({native, index}, plan) do
     if Native.direct?(native) do
       parameters =
         case Enum.flat_map(native.parameters, &Type.c_abi(&1.type)) do
@@ -699,7 +1154,15 @@ defmodule Hemoplague.Codegen do
             c_type <- if(Type.direct?(type), do: Type.c_abi(type), else: ["uint64_t"]),
             do: c_type <> ", "
 
-      "extern int32_t hp_f#{index}(uint64_t, #{parameters}uint64_t *);"
+      nested = Enum.count(native.parameters, &nested?(&1.type, plan))
+
+      scan =
+        if nested > 0,
+          do:
+            "extern int32_t hp_s#{index}(uint64_t, uint64_t#{String.duplicate(", uint64_t", nested)});\n",
+          else: ""
+
+      scan <> "extern int32_t hp_f#{index}(uint64_t, #{parameters}uint64_t *);"
     end
   end
 
@@ -744,15 +1207,49 @@ defmodule Hemoplague.Codegen do
         end
       end
 
-    held =
-      for {{%{type: {:resource, _}} = parameter, name}, position} <- arguments,
-          do: {parameter, name, position}
+    held? = held?(native, plan)
+    alone? = alone?(native, plan)
+
+    hold =
+      for {{%{type: {:resource, _}}, name}, _} <- arguments,
+          do: "    hp_hold(&call, #{name}, #{alone?});\n"
+
+    nested = for {{%{type: type}, _}, position} <- arguments, nested?(type, plan), do: position
+
+    scan =
+      if nested != [] do
+        """
+            switch (hp_s#{index}((uint64_t)(uintptr_t)env, (uint64_t)(uintptr_t)&call#{Enum.map(nested, &", argv[#{&1}]")})) {
+        #{for position <- nested do
+          """
+              case #{position + 1}:
+                  hp_forget(&call);
+                  #{raises("ArgumentError", string(Enum.at(messages, position)))}
+          """
+        end}    }
+            if (hemoplague_last_trap_code() != 0) {
+                hp_forget(&call);
+                return *outcome = HP_RAISE, hp_trap_error(env, "#{label}", hemoplague_last_trap_code());
+            }
+        """
+      else
+        ""
+      end
+
+    gone =
+      raises(
+        "ArgumentError",
+        string(
+          "#{label} was given a resource that is gone: an earlier call consumed it or trapped while using it"
+        )
+      )
 
     lock =
-      if held != [] do
+      if held? do
         """
-            hp_resource *held[] = {#{Enum.map_join(held, ", ", &elem(&1, 1))}};
-            switch (hp_lock(held, #{length(held)})) {
+            hp_call call = {.capacity = sizeof(call.few) / sizeof(call.few[0])};
+            call.held = call.few;
+        #{hold}#{scan}    switch (hp_lock(&call)) {
             case HP_LOCKED:
                 break;
             case HP_BUSY:
@@ -760,7 +1257,7 @@ defmodule Hemoplague.Codegen do
             case HP_TWICE:
                 #{raises("ArgumentError", string("#{label} was given the same resource twice"))}
             case HP_GONE:
-                #{raises("ArgumentError", string("#{label} was given a resource that is gone: an earlier call consumed it or trapped while using it"))}
+                #{gone}
             }
         """
       else
@@ -771,7 +1268,7 @@ defmodule Hemoplague.Codegen do
       Enum.map(arguments, fn {{%{type: type}, name}, position} ->
         case type do
           :binary_view -> "#{name}.data, #{name}.size"
-          {:resource, _} -> "#{name}->handle"
+          {:resource, _} -> "(uint64_t)(uintptr_t)#{name}"
           _ -> if Type.direct?(type), do: name, else: "argv[#{position}]"
         end
       end)
@@ -784,21 +1281,19 @@ defmodule Hemoplague.Codegen do
             int32_t status = hp_f#{index}(#{Enum.join(["(uint64_t)(uintptr_t)env"] ++ values ++ ["&result"], ", ")});
         """
 
-    # A trap loses every resource of the call, and `move` loses its own unless the call was refused.
-    # The exception comes first, because freeing resources clears the record of the trap.
-    {lose, release} =
-      if held != [] do
-        moved =
-          for {%{mode: :move}, name, _} <- held,
-              do: "    if (status <= 0)\n        #{name}->handle = 0;\n"
+    # A trap loses every resource of the call. The exception comes first, because freeing them clears
+    # the record of the trap.
+    lose = [
+      if(direct?, do: "", else: "        hp_escape();\n"),
+      if(held?, do: "        hp_lose(&call);\n", else: "")
+    ]
 
-        {"        hp_lose(held, #{length(held)});\n",
-         [moved, "    hp_unlock(held, #{length(held)});\n"]}
-      else
-        {"", []}
-      end
+    release = if held?, do: "    hp_unlock(&call);\n", else: ""
 
-    finish = if direct?, do: encode_c(native.result, label), else: finish(native, label, messages)
+    finish =
+      if direct?,
+        do: encode_c(native.result, label),
+        else: finish(native, label, messages, gone, plan)
 
     IO.iodata_to_binary([
       "static ERL_NIF_TERM run_f#{index}(ErlNifEnv *env, const ERL_NIF_TERM argv[], enum hp_outcome *outcome)\n{\n",
@@ -813,12 +1308,12 @@ defmodule Hemoplague.Codegen do
       release,
       finish,
       "}\n",
-      entry(native, index, module)
+      entry(native, index, module, plan)
     ])
   end
 
   # What the VM calls.
-  defp entry(%{schedule: :thread}, index, module) do
+  defp entry(%{schedule: :thread}, index, module, _) do
     """
     static ERL_NIF_TERM nif_f#{index}(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     {
@@ -827,14 +1322,14 @@ defmodule Hemoplague.Codegen do
     """
   end
 
-  defp entry(native, index, _) do
+  defp entry(native, index, _, plan) do
     # Functions of plain numbers are the shortest calls, and the clock would double their time.
     timed? =
       native.schedule == :normal and
         not (Native.direct?(native) and :binary_view not in Enum.map(native.parameters, & &1.type))
 
     retry =
-      if Enum.any?(native.parameters, &match?({:resource, _}, &1.type)),
+      if held?(native, plan),
         do: """
             if (outcome == HP_RETRY)
                 return enif_schedule_nif(env, "#{native.name}", ERL_NIF_DIRTY_JOB_CPU_BOUND, nif_f#{index}, argc, argv);
@@ -852,7 +1347,7 @@ defmodule Hemoplague.Codegen do
     """
   end
 
-  defp finish(native, label, messages) do
+  defp finish(native, label, messages, gone, plan) do
     cases =
       for {parameter, position} <- Enum.with_index(native.parameters),
           not Type.direct?(parameter.type) and not match?({:resource, _}, parameter.type) do
@@ -868,11 +1363,14 @@ defmodule Hemoplague.Codegen do
       """
           case -1:
               #{not_finite(label)}
-          case -2:
-              return *outcome = HP_RAISE, enif_make_atom(env, "system_limit");
           case -3:
               return *outcome = HP_RAISE, result;
-          }
+      #{if plan.values?, do: """
+            case -4:
+                #{raises("ArgumentError", "\"#{label} returned an atom that does not exist yet\"")}
+            case -6:
+                #{raises("ArgumentError", "\"#{label} returned a value with more than 64 levels\"")}
+        """}#{if held?(native, plan), do: "    case -5:\n        #{gone}\n"}    }
           return result;
       """
     ]

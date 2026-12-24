@@ -77,7 +77,6 @@ defmodule Hemoplague do
     * `ArgumentError` if an argument does not fit its type. Nothing is truncated or converted.
     * `Hemoplague.TrapError` if the Blood code traps.
     * `ArithmeticError` if a float result is NaN or infinite.
-    * `SystemLimitError` if there are too many resources, 65,536 in each library.
     * `Hemoplague.LoadError` if the library could not be loaded.
 
   Native code can still take down the VM, for example by exhausting the stack. Read the

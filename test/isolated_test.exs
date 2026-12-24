@@ -120,7 +120,7 @@ defmodule Hemoplague.IsolatedTest do
   end
 
   test "traps do not use up the table of resources" do
-    # It has room for 65,536.
+    # A table of the Blood runtime has room for 65,536.
     {output, status} =
       vm("""
       # A module, because `elixir -e` interprets other code, which takes 20 times as long.
@@ -148,26 +148,35 @@ defmodule Hemoplague.IsolatedTest do
     assert {output, status} == {"0", 0}
   end
 
-  test "too many resources at once raise, and work again after some are gone" do
+  test "there is no limit to the number of resources, and their memory comes back" do
     {output, status} =
       vm("""
-      alias Hemoplague.Test.Store
-      fill = fn fill, stores ->
-        try do
-          Store.new()
-        rescue
-          error in SystemLimitError -> {length(stores), error}
-        else
-          store -> fill.(fill, [store | stores])
+      # A module, because `elixir -e` interprets other code.
+      defmodule Many do
+        alias Hemoplague.Test.Store
+
+        def run(count) do
+          stores = for _ <- 1..count, do: Store.sized(1)
+          total = Enum.reduce(stores, 0, &(Store.total(&1) + &2))
+          rss = if File.exists?("/proc/self/statm"), do: rss()
+          {total, rss}
         end
+
+        def rss,
+          do: File.read!("/proc/self/statm") |> String.split() |> Enum.at(1) |> String.to_integer()
       end
-      {count, _} = fill.(fill, [])
-      :erlang.garbage_collect()
-      Process.sleep(100)
-      IO.write("\#{count > 60_000} \#{Store.total(Store.new())}")
+
+      {200_000, first} = Task.await(Task.async(fn -> Many.run(200_000) end), 50_000)
+
+      last =
+        for _ <- 1..6, reduce: 0 do
+          _ -> Task.async(fn -> Many.run(200_000) end) |> Task.await(50_000) |> elem(1)
+        end
+
+      IO.write(first == nil or last < first * 1.5)
       """)
 
-    assert {output, status} == {"true 0", 0}
+    assert {output, status} == {"true", 0}
   end
 
   test "resources survive a reload of their module" do

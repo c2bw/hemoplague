@@ -11,6 +11,7 @@
 #include "hemoplague.h"
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 
 _Static_assert(sizeof(ERL_NIF_TERM) == sizeof(uint64_t), "Hemoplague needs a 64-bit VM");
 
@@ -27,21 +28,61 @@ static ErlNifResourceType *hp_resource_types[HP_RESOURCES + 1];
 
 /* ---- Resources ----
  *
- * `handle` names a value in a table of the Blood runtime, or is 0 if the value is gone. The lock
- * protects both: Blood gives a value to one call at a time. */
+ * The values are in tables of the Blood runtime. A shard is one such table, with a lock for the
+ * short time that it takes to look something up. `key` names the value in the table. It is 0 while
+ * a call has taken the value out, and for good once the value is gone. The other fields say who
+ * uses the value: any number of calls that read it, or one that has it for itself. The lock of the
+ * shard protects them too. */
 typedef struct {
-    uint64_t handle;
     ErlNifMutex *lock;
+    ErlNifCond *changed;
+    uint64_t table;
+} hp_shard;
+
+typedef struct {
+    uint64_t key;
+    hp_shard *shard;
     uint32_t kind;
+    uint32_t readers;
+    uint32_t waiting; /* Calls that want the value for themselves. */
+    bool taken;
 } hp_resource;
+
+typedef struct {
+    hp_resource *resource;
+    bool alone;
+} hp_held;
+
+/* The resources of one call. */
+typedef struct {
+    size_t count;
+    size_t capacity;
+    hp_held *held;
+    hp_held few[4];
+} hp_call;
+
+#define HP_SHARDS 32
+static hp_shard hp_shards[HP_RESOURCES + 1][HP_SHARDS];
+static atomic_uint hp_next_shard;
+
+/* The shard that Blood code on this thread has locked. A trap can leave it so. */
+static _Thread_local hp_shard *hp_inside;
+
+HP_UNUSED static void hp_escape(void)
+{
+    if (hp_inside != NULL)
+        enif_mutex_unlock(hp_inside->lock);
+    hp_inside = NULL;
+}
 
 static void hp_destroy(ErlNifEnv *env, void *object)
 {
     hp_resource *resource = object;
     (void)env;
-    if (resource->handle != 0)
-        hp_drops[resource->kind](resource->handle);
-    enif_mutex_destroy(resource->lock);
+    if (resource->key != 0) {
+        hp_drops[resource->kind]((uint64_t)(uintptr_t)resource);
+        hp_escape();
+    }
 }
 
 HP_UNUSED static bool hp_get_resource(ErlNifEnv *env, ERL_NIF_TERM term, uint32_t kind,
@@ -54,72 +95,184 @@ HP_UNUSED static bool hp_get_resource(ErlNifEnv *env, ERL_NIF_TERM term, uint32_
     return true;
 }
 
-HP_UNUSED static void hp_unlock(hp_resource **held, size_t count)
+HP_UNUSED static void hp_hold(hp_call *call, hp_resource *resource, bool alone)
 {
-    for (size_t i = 0; i < count; i++)
-        enif_mutex_unlock(held[i]->lock);
+    if (call->count == call->capacity) {
+        hp_held *more = enif_alloc(2 * call->capacity * sizeof(hp_held));
+        memcpy(more, call->held, call->count * sizeof(hp_held));
+        if (call->held != call->few)
+            enif_free(call->held);
+        call->held = more;
+        call->capacity *= 2;
+    }
+    call->held[call->count++] = (hp_held){resource, alone};
+}
+
+HP_UNUSED static void hp_forget(hp_call *call)
+{
+    if (call->held != call->few)
+        enif_free(call->held);
+}
+
+static void hp_unlock_first(hp_call *call, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        hp_resource *resource = call->held[i].resource;
+        enif_mutex_lock(resource->shard->lock);
+        if (call->held[i].alone)
+            resource->taken = false;
+        else
+            resource->readers--;
+        if (resource->readers == 0)
+            enif_cond_broadcast(resource->shard->changed);
+        enif_mutex_unlock(resource->shard->lock);
+    }
+    hp_forget(call);
+}
+
+HP_UNUSED static void hp_unlock(hp_call *call) { hp_unlock_first(call, call->count); }
+
+static int hp_by_address(const void *a, const void *b)
+{
+    uintptr_t left = (uintptr_t)((const hp_held *)a)->resource;
+    uintptr_t right = (uintptr_t)((const hp_held *)b)->resource;
+    return (left > right) - (left < right);
 }
 
 enum hp_locked { HP_LOCKED, HP_BUSY, HP_TWICE, HP_GONE };
 
-/* Locks all resources of a call or none. A normal scheduler must not wait, so it gets HP_BUSY and
- * moves the call to a dirty scheduler. That one waits, and locks in the order of the addresses:
- * two calls can then never wait for each other. Sorts `held`. */
-HP_UNUSED static enum hp_locked hp_lock(hp_resource **held, size_t count)
+/* Locks all resources of a call or none. A normal scheduler must not wait for another call, so it
+ * gets HP_BUSY and moves the call to a dirty scheduler. That one waits, and locks in the order of
+ * the addresses: two calls can then never wait for each other. A call that wants a value for itself
+ * goes before later ones that only read. */
+HP_UNUSED static enum hp_locked hp_lock(hp_call *call)
 {
     bool wait = enif_thread_type() != ERL_NIF_THR_NORMAL_SCHEDULER;
+    size_t count = 0;
 
-    for (size_t i = 1; i < count; i++) {
-        hp_resource *current = held[i];
-        size_t j = i;
-        for (; j > 0 && (uintptr_t)held[j - 1] > (uintptr_t)current; j--)
-            held[j] = held[j - 1];
-        held[j] = current;
-    }
-    for (size_t i = 1; i < count; i++)
-        if (held[i] == held[i - 1])
-            return HP_TWICE;
-    for (size_t i = 0; i < count; i++) {
-        if (wait) {
-            enif_mutex_lock(held[i]->lock);
-        } else if (enif_mutex_trylock(held[i]->lock) != 0) {
-            hp_unlock(held, i);
-            return HP_BUSY;
+    if (call->count > 1) {
+        qsort(call->held, call->count, sizeof(hp_held), hp_by_address);
+        for (size_t i = 1; i < call->count; i++) {
+            if (call->held[i].resource != call->held[count].resource) {
+                call->held[++count] = call->held[i];
+            } else if (call->held[i].alone || call->held[count].alone) {
+                hp_forget(call);
+                return HP_TWICE;
+            }
         }
+        call->count = count + 1;
     }
-    for (size_t i = 0; i < count; i++) {
-        if (held[i]->handle == 0) {
-            hp_unlock(held, count);
-            return HP_GONE;
+    for (size_t i = 0; i < call->count; i++) {
+        hp_resource *resource = call->held[i].resource;
+        hp_shard *shard = resource->shard;
+        bool alone = call->held[i].alone;
+        enum hp_locked failure = HP_LOCKED;
+
+        enif_mutex_lock(shard->lock);
+        while (resource->taken || (alone ? resource->readers : resource->waiting) > 0) {
+            if (!wait) {
+                failure = HP_BUSY;
+                break;
+            }
+            resource->waiting += alone;
+            enif_cond_wait(shard->changed, shard->lock);
+            resource->waiting -= alone;
+        }
+        if (failure == HP_LOCKED && resource->key == 0) {
+            failure = HP_GONE;
+            /* This one may have been what others waited for. */
+            enif_cond_broadcast(shard->changed);
+        }
+        if (failure == HP_LOCKED) {
+            resource->taken = alone;
+            resource->readers += !alone;
+        }
+        enif_mutex_unlock(shard->lock);
+        if (failure != HP_LOCKED) {
+            hp_unlock_first(call, i);
+            return failure;
         }
     }
     return HP_LOCKED;
 }
 
 /* After a trap, on the same thread. Unlocks too. */
-HP_UNUSED static void hp_lose(hp_resource **held, size_t count)
+HP_UNUSED static void hp_lose(hp_call *call)
 {
-    for (size_t i = 0; i < count; i++) {
-        if (held[i]->handle != 0)
-            hp_drops[held[i]->kind](held[i]->handle);
-        held[i]->handle = 0;
+    for (size_t i = 0; i < call->count; i++) {
+        hp_resource *resource = call->held[i].resource;
+        hp_drops[resource->kind]((uint64_t)(uintptr_t)resource);
+        hp_escape();
     }
-    hp_unlock(held, count);
+    hp_unlock(call);
 }
 
-/* 0 if there is no memory for the lock. */
-uint64_t hp_term_make_resource(uint64_t env, uint32_t kind, uint64_t handle)
+#define HP_RESOURCE(value) ((hp_resource *)(uintptr_t)(value))
+
+uint64_t hp_term_new_resource(uint32_t kind)
 {
-    ErlNifMutex *lock = enif_mutex_create((char *)"hemoplague.resource");
-    if (lock == NULL)
-        return 0;
     hp_resource *resource = enif_alloc_resource(hp_resource_types[kind], sizeof(hp_resource));
-    resource->handle = handle;
-    resource->lock = lock;
-    resource->kind = kind;
-    ERL_NIF_TERM term = enif_make_resource(HP_ENV, resource);
-    enif_release_resource(resource);
+    unsigned shard = atomic_fetch_add_explicit(&hp_next_shard, 1, memory_order_relaxed);
+    *resource = (hp_resource){.shard = &hp_shards[kind][shard % HP_SHARDS], .kind = kind};
+    return (uint64_t)(uintptr_t)resource;
+}
+
+uint64_t hp_term_resource_term(uint64_t env, uint64_t resource)
+{
+    ERL_NIF_TERM term = enif_make_resource(HP_ENV, HP_RESOURCE(resource));
+    enif_release_resource(HP_RESOURCE(resource));
     return term;
+}
+
+/* The resource of a term that `hp_term_collect` accepted. */
+uint64_t hp_term_resource(uint64_t env, uint64_t term, uint32_t kind)
+{
+    hp_resource *resource = NULL;
+    hp_get_resource(HP_ENV, term, kind, &resource);
+    return (uint64_t)(uintptr_t)resource;
+}
+
+int32_t hp_term_collect(uint64_t env, uint64_t call, uint64_t term, uint32_t kind)
+{
+    hp_resource *resource;
+    if (!hp_get_resource(HP_ENV, term, kind, &resource))
+        return 0;
+    hp_hold((hp_call *)(uintptr_t)call, resource, true);
+    return 1;
+}
+
+uint64_t hp_term_enter(uint64_t resource)
+{
+    hp_shard *shard = HP_RESOURCE(resource)->shard;
+    enif_mutex_lock(shard->lock);
+    hp_inside = shard;
+    return shard->table;
+}
+
+uint64_t hp_term_key(uint64_t resource) { return HP_RESOURCE(resource)->key; }
+
+void hp_term_leave(uint64_t resource, uint64_t key)
+{
+    HP_RESOURCE(resource)->key = key;
+    hp_escape();
+}
+
+/* Once for each library, also if its module is loaded again. */
+static bool hp_make_shards(uint32_t kind)
+{
+    for (size_t i = 0; i < HP_SHARDS; i++) {
+        hp_shard *shard = &hp_shards[kind][i];
+        if (shard->table != 0)
+            continue;
+        shard->lock = enif_mutex_create((char *)"hemoplague.shard");
+        shard->changed = enif_cond_create((char *)"hemoplague.shard");
+        if (shard->lock == NULL || shard->changed == NULL)
+            return false;
+        shard->table = hp_tables[kind]();
+        if (shard->table == 0 || hemoplague_last_trap_code() != 0)
+            return false;
+    }
+    return true;
 }
 
 /* ---- Jobs: calls on a thread of their own ----
@@ -249,7 +402,7 @@ static int hp_load(ErlNifEnv *env)
             return -1;
         hp_resource_types[i] = enif_open_resource_type(
             env, NULL, name, hp_destroy, ERL_NIF_RT_CREATE | ERL_NIF_RT_TAKEOVER, NULL);
-        if (hp_resource_types[i] == NULL)
+        if (hp_resource_types[i] == NULL || !hp_make_shards((uint32_t)i))
             return -1;
     }
     char name[64];
@@ -368,15 +521,18 @@ int32_t hp_term_map_entries(uint64_t env, uint64_t term, uint64_t *keys, size_t 
     return i == count;
 }
 
-/* Blood's maps have no equal keys, and distinct keys give distinct terms. */
+/* Of equal keys, the last one counts. Only a `beam.Value` can have them. */
 uint64_t hp_term_make_map(uint64_t env, const uint64_t *keys, size_t count, const uint64_t *values,
                           size_t value_count)
 {
     ERL_NIF_TERM map = enif_make_new_map(HP_ENV);
     (void)value_count;
-    if (count > 0)
-        enif_make_map_from_arrays(HP_ENV, (ERL_NIF_TERM *)(uintptr_t)keys,
-                                  (ERL_NIF_TERM *)(uintptr_t)values, count, &map);
+    if (count > 0 && !enif_make_map_from_arrays(HP_ENV, (ERL_NIF_TERM *)(uintptr_t)keys,
+                                                (ERL_NIF_TERM *)(uintptr_t)values, count, &map)) {
+        map = enif_make_new_map(HP_ENV);
+        for (size_t i = 0; i < count; i++)
+            enif_make_map_put(HP_ENV, map, keys[i], values[i], &map);
+    }
     return map;
 }
 
@@ -416,6 +572,33 @@ uint64_t hp_term_make_shape(uint64_t env, uint32_t shape, const uint64_t *values
     for (size_t i = 0; i < count; i++)
         enif_make_map_put(HP_ENV, map, hp_atoms[hp_shapes[shape].keys[i]], values[i], &map);
     return map;
+}
+
+/* The numbers of ErlNifTermType. */
+int32_t hp_term_type(uint64_t env, uint64_t term) { return (int32_t)enif_term_type(HP_ENV, term); }
+
+uint64_t hp_term_tuple_size(uint64_t env, uint64_t term)
+{
+    int arity = 0;
+    const ERL_NIF_TERM *items;
+    enif_get_tuple(HP_ENV, term, &arity, &items);
+    return (uint64_t)arity;
+}
+
+/* The name of an atom as a binary. An atom has up to 255 characters of up to 4 bytes. */
+uint64_t hp_term_atom_name(uint64_t env, uint64_t term)
+{
+    char name[4 * 255 + 1];
+    int size = enif_get_atom(HP_ENV, term, name, sizeof(name), ERL_NIF_UTF8);
+    return hp_term_make_binary(env, (const uint8_t *)name, size > 0 ? (size_t)size - 1 : 0);
+}
+
+/* 0 if there is no such atom. */
+uint64_t hp_term_find_atom(uint64_t env, const uint8_t *name, size_t size)
+{
+    ERL_NIF_TERM atom;
+    return enif_make_existing_atom_len(HP_ENV, (const char *)name, size, &atom, ERL_NIF_UTF8) ? atom
+                                                                                             : 0;
 }
 
 int32_t hp_term_is_integer(uint64_t env, uint64_t term)

@@ -10,7 +10,6 @@ A NIF runs inside the VM. If it crashes, every process on that node is gone. Thi
 | Integer overflow, division by zero, index out of bounds, failed `assert`, `requires` or `ensures` | `Hemoplague.TrapError` |
 | An allocation that the system refuses | `Hemoplague.TrapError` with the kind `:arena_out_of_memory` |
 | NaN or infinity as a result | `ArithmeticError` |
-| More than 65,536 resources in a library | `SystemLimitError` |
 | More than 1,024 jobs at a time in a library | `SystemLimitError` |
 | The library is missing or does not load | `Hemoplague.LoadError` at the call |
 
@@ -21,13 +20,13 @@ Blood's runtime itself recovers from a trap. Each exported function is a boundar
 A trap is for bugs. Use `fails` for errors that you expect: it cleans up, costs nothing and arrives as `{:error, reason}`.
 
 - **Memory leaks.** Blood 0.0.22 does not free what the call had allocated when it trapped, including converted arguments. We measured this without the VM, too. A function of numbers and `[u8]` that allocates nothing loses nothing. One that got a list of 10 KB loses more than 10 KB, every time.
-- **Resources are lost.** Every resource given to the call is gone, even if the call only read it, because its value may be half changed. Later calls with it raise `ArgumentError`. The memory that it held leaks.
+- **Resources are lost.** Every resource given to the call is gone, also those inside lists and other types, and even if the call only read it. Later calls with it raise `ArgumentError`. The memory that it held leaks. Calls that were reading it at the same time finish normally.
 
 ## What is not recovered
 
 These end the VM, and no `rescue` helps:
 
-- **Exhausting the stack.** Blood does not check its depth. In our test, 100,000 nested calls of a small function crashed the VM, on normal and dirty schedulers. Do not recurse to a depth that depends on input; use a loop.
+- **Exhausting the stack.** Blood does not check its depth. In our test, 100,000 nested calls of a small function crashed the VM, on normal and dirty schedulers. A dirty scheduler has a stack of only 320 KB by default. Do not recurse to a depth that depends on input; use a loop. A `beam.Value` from Elixir has at most 64 levels, so recursion over one is fine if each step needs little of the stack.
 - **Traps that Blood marks as fatal**, when its runtime finds its own state corrupt. The VM exits with status 101.
 - **Bugs in the Blood compiler or runtime.** Both are pre-alpha.
 - **The kernel's out-of-memory killer.** Linux often grants memory that it does not have, so a large allocation may succeed and kill the VM later.
@@ -61,13 +60,15 @@ A NIF on a normal scheduler blocks all other processes there until it returns. K
 
 A dirty call costs a few microseconds more, 4 instead of 0.4 for a small function on our machine. There are as many dirty CPU schedulers as processors, so long calls can still make each other wait. There is no `:dirty_io`, as Blood code cannot do I/O here.
 
-`schedule: :thread` keeps schedulers free altogether. Each call gets a thread with a stack of 8 MB. The operating system then shares the processors between those threads and the VM, so many busy jobs slow down everything. A job that uses a resource keeps it locked until it ends. Stopping the VM does not wait for jobs.
+`schedule: :thread` keeps schedulers free altogether. Each call gets a thread with a stack of 8 MB. The operating system then shares the processors between those threads and the VM, so many busy jobs slow down everything. A job that uses a resource keeps its lock until it ends. Stopping the VM does not wait for jobs.
 
 ## Concurrency and state
 
-Natives may be called from any number of processes at once. The only global state of Hemoplague's own code that changes after loading is the number of running jobs. Blood's runtime keeps its state per thread, separately for each library, and one table of resources.
+Natives may be called from any number of processes at once. The only global state of Hemoplague's own code that changes after loading is the number of running jobs. Blood's runtime keeps its state per thread, separately for each library, and the tables of resources.
 
-Each resource has a lock, so Blood never runs two calls on the same one. A call that finds it taken moves to a dirty scheduler to wait. Calls with several resources lock them in a fixed order and cannot deadlock. Long calls on one resource therefore occupy dirty schedulers with those that wait for it: put a process in front of a resource that is in heavy use.
+Each resource has a read/write lock. Any number of calls that only read it run at the same time. A call that changes or consumes it (`mut`, `move`) gets it alone, and so does one that finds it inside another type, such as a list. Reading together is sound because a parameter without `mut` cannot change the value, and because Blood checks that a resource contains nothing that threads cannot share.
+
+A call that has to wait moves to a dirty scheduler first. A waiting writer goes before later readers. Calls with several resources lock them in a fixed order and cannot deadlock. Long calls that change one resource occupy dirty schedulers with those that wait for it: put a process in front of a resource that is changed all the time.
 
 ## Loading and unloading
 

@@ -1,0 +1,47 @@
+namespace values
+
+/// Holds a value.
+pub struct Doc { priv value: beam.Value }
+pub enum Event { Changed(beam.Value) }
+pub service Events { fn send(to: beam.Pid, message: Event) -> bool }
+
+pub fn same(move value: beam.Value) -> beam.Value { value }
+pub fn kind(value: beam.Value) -> str {
+    match value {
+        .Nil => "nil", .Bool(_) => "bool", .Atom(_) => "atom", .Int(_) => "int", .BigInt(_) => "big",
+        .Float(_) => "float", .Text(_) => "text", .Bytes(_) => "bytes", .List(_) => "list",
+        .Tuple(_) => "tuple", .Map(_) => "map", .Pid(_) => "pid", .Other(_) => "other"
+    }
+}
+pub fn sum(value: beam.Value) -> i64 {
+    let total: i64 = 0
+    match value {
+        .Int(n) => { total += n }
+        .List(xs) => { for i in 0..xs.len() { total += sum(xs[i]) } }
+        .Tuple(xs) => { for i in 0..xs.len() { total += sum(xs[i]) } }
+        .Map(entries) => { for i in 0..entries.len() { total += sum(entries[i].1) } }
+        _ => {}
+    }
+    total
+}
+pub fn at(value: beam.Value, key: str) -> Option<view beam.Value> { beam.Value.at(value, key) }
+pub fn doc(move value: beam.Value) -> Doc { Doc { value: move value } }
+pub fn doc_value(doc: Doc) -> view beam.Value { doc.value }
+pub fn atom(name: str) -> beam.Value { .Atom(name.clone()) }
+pub fn ratio(a: f64, b: f64) -> beam.Value { .Float(a / b) }
+pub fn nest(n: u64) -> beam.Value {
+    let value: beam.Value = .Nil
+    for _ in 0..n {
+        let xs: Vec<beam.Value> = Vec.new<beam.Value>()
+        xs.push(move value)
+        value = .List(move xs)
+    }
+    value
+}
+pub fn twice() -> beam.Value {
+    let entries: Vec<(beam.Value, beam.Value)> = Vec.new<(beam.Value, beam.Value)>()
+    entries.push((.Int(1), .Text("first")))
+    entries.push((.Int(1), .Text("last")))
+    .Map(move entries)
+}
+pub fn tell(to: beam.Pid, move value: beam.Value) -> bool needs { Events } { Events.send(to, .Changed(move value)) }

@@ -1,15 +1,15 @@
 namespace store
 
 /// A log of strings.
-pub struct Store { priv items: Vec<str>, priv total: u64 }
+pub struct Store { priv items: Vec<str>, priv total: u64, priv here: std.sync.Atomic<u64> }
 pub struct Other { priv n: u64 }
 pub enum Failure { Refused }
 
-pub fn new() -> Store { Store { items: [], total: 0 } }
+pub fn new() -> Store { Store { items: [], total: 0, here: std.sync.Atomic.new<u64>(0) } }
 pub fn sized(n: u64) -> Store {
     let items = Vec.new<str>()
     for _ in 0..n { items.push("0123456789012345678901234567890123456789") }
-    Store { items, total: n }
+    Store { items, total: n, here: std.sync.Atomic.new<u64>(0) }
 }
 pub fn maybe(ok: bool) -> Option<Store> { if ok { .Some(new()) } else { .None } }
 pub fn open(ok: bool) -> Store fails { Failure } { if ok { new() } else { fail Failure.Refused } }
@@ -38,4 +38,18 @@ pub fn spin(mut s: Store, rounds: u64) -> u64 {
     for i in 0..rounds { x = x.wrapping_mul(6364136223846793005).wrapping_add(i) }
     s.total += 1
     x
+}
+pub fn grow(mut s: Store) -> u64 { s.total += 1; s.total }
+pub fn both(a: Store, b: Store) -> u64 { a.total + b.total }
+/// Does nothing useful for a while.
+pub fn read_long(s: Store, rounds: u64) -> u64 {
+    let x = s.total
+    for i in 0..rounds { x = x.wrapping_mul(6364136223846793005).wrapping_add(i) }
+    if x == 7 { 0 } else { s.items.len() }
+}
+/// Waits until `n` calls are here at the same time.
+pub fn meet(s: Store, n: u64) -> u64 {
+    let _ = s.here.fetch_add(1, std.sync.Ordering.SeqCst)
+    while s.here.load(std.sync.Ordering.SeqCst) < n {}
+    s.total
 }

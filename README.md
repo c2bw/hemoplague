@@ -81,8 +81,8 @@ iex> MyApp.Inline.ones(255)
 ```
 
 - **No glue code.** The Blood source needs no annotations, and there is no C to write.
-- **Rich types.** Strings, binaries, lists, maps, tuples, structs, enums, `Option` and `Result`. See [types](guides/types.md).
-- **Native resources.** Return a Blood value with private fields, and Elixir holds a reference to it.
+- **Rich types.** Strings, binaries, lists, maps, tuples, structs, enums, `Option` and `Result`, or any term at all, for data without a fixed shape. See [types](guides/types.md).
+- **Native resources.** Return a Blood value with private fields, and Elixir holds a reference to it. Many processes can read one at the same time.
 - **Traps become exceptions.** Overflow, division by zero, a bad index or a failed `assert` ends the call, not the VM. `fails` becomes `{:error, reason}`.
 - **Nothing is truncated.** An argument that does not fit its type raises.
 - **Messages and background work.** Blood code sends typed messages to processes, and long work runs on its own thread and can be cancelled.

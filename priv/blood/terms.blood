@@ -37,7 +37,17 @@ extern service Nif {
     fn cancelled(env: u64) -> i32 = "hp_term_cancelled";
     fn message_new() -> u64 = "hp_term_message_new";
     fn message_send(env: u64, message: u64, to: u64, term: u64) -> i32 = "hp_term_message_send";
-    fn make_resource(env: u64, kind: u32, handle: u64) -> u64 = "hp_term_make_resource";
+    fn term_type(env: u64, term: u64) -> i32 = "hp_term_type";
+    fn tuple_size(env: u64, term: u64) -> u64 = "hp_term_tuple_size";
+    fn atom_name(env: u64, term: u64) -> u64 = "hp_term_atom_name";
+    fn find_atom(env: u64, name: [u8]) -> u64 = "hp_term_find_atom";
+    fn new_resource(kind: u32) -> u64 = "hp_term_new_resource";
+    fn resource_term(env: u64, resource: u64) -> u64 = "hp_term_resource_term";
+    fn resource(env: u64, term: u64, kind: u32) -> u64 = "hp_term_resource";
+    fn collect(env: u64, call: u64, term: u64, kind: u32) -> i32 = "hp_term_collect";
+    fn enter(resource: u64) -> u64 = "hp_term_enter";
+    fn key(resource: u64) -> u64 = "hp_term_key";
+    fn leave(resource: u64, key: u64) = "hp_term_leave";
 }
 
 struct BadTerm {}

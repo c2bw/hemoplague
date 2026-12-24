@@ -5,7 +5,7 @@ defmodule Hemoplague.Type do
   #   :i8 .. :u64, :f32, :f64, :bool, :unit
   #   :string (str)             :string_view (view str)
   #   :binary (Vec<u8>)         :binary_view ([u8])
-  #   :integer (std.bigint.BigInt), :pid, :term, :iodata (of the package `beam`)
+  #   :integer (std.bigint.BigInt), :pid, :term, :value, :iodata (of the package `beam`)
   #   {:list, t} (Vec<t>)       {:list_view, t} ([t])
   #   {:option, t}, {:tuple, ts}, {:map, k, v}, {:result, t, e}, {:view, t}
   #   {:struct, name}, {:enum, name}, {:refined, name, base}, {:resource, name}
@@ -62,6 +62,10 @@ defmodule Hemoplague.Type do
     end
   end
 
+  @doc "Whether a value of the type is or contains a resource."
+  def resource?({:resource, _}, _), do: true
+  def resource?(type, types), do: type |> children(types) |> Enum.any?(&resource?(&1, types))
+
   @doc "The types in a definition."
   def inner(%{kind: :struct, fields: fields}), do: Enum.map(fields, & &1.type)
   def inner(%{kind: :refined, base: base}), do: [base]
@@ -89,6 +93,7 @@ defmodule Hemoplague.Type do
   def blood(:integer), do: "std.bigint.BigInt"
   def blood(:pid), do: "beam.Pid"
   def blood(:term), do: "beam.Term"
+  def blood(:value), do: "beam.Value"
   def blood(:iodata), do: "beam.Iodata"
   def blood({:list, type}), do: "Vec<#{blood(type)}>"
   def blood({:list_view, type}), do: "[#{blood(type)}]"
@@ -128,6 +133,7 @@ defmodule Hemoplague.Type do
   def describe(:integer, _), do: "an integer"
   def describe(:pid, _), do: "the pid of a process on this node"
   def describe(:term, _), do: "a term"
+  def describe(:value, _), do: "a term with at most 64 levels"
   def describe(:iodata, _), do: "iodata"
   def describe(type, _) when type in [:string, :string_view], do: "a string of valid UTF-8"
   def describe(type, _) when type in [:binary, :binary_view], do: "a binary"
@@ -191,6 +197,7 @@ defmodule Hemoplague.Type do
   def spec(:integer, _), do: quote(do: integer())
   def spec(:pid, _), do: quote(do: pid())
   def spec(:term, _), do: quote(do: term())
+  def spec(:value, _), do: quote(do: term())
   def spec(:iodata, _), do: quote(do: iodata())
   def spec(type, _) when type in [:string, :string_view], do: quote(do: String.t())
   def spec(type, _) when type in [:binary, :binary_view], do: quote(do: binary())

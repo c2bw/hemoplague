@@ -273,6 +273,15 @@ defmodule Hemoplague.Builder do
     File.rename!(temporary, target)
   end
 
+  defp unshared(output) do
+    if output =~ ~r/no impl of `(Portable|Shareable)`/ do
+      "A resource contains something that threads cannot share, such as a `std.cell.Cell`. " <>
+        "Use the types of `std.sync` instead.\n\n"
+    else
+      ""
+    end
+  end
+
   # Points at the `.blood` file, or at the declaration if the error is in a generated export.
   defp blood_error!(build, output, native_at_line) do
     generated = Path.join(Codegen.bindings(), "bindings.blood")
@@ -281,7 +290,11 @@ defmodule Hemoplague.Builder do
       [_, ^generated, line] ->
         case native_at_line.(String.to_integer(line)) do
           nil ->
-            fail!(first(build), 0, "the Blood compiler refused generated code\n\n" <> output)
+            fail!(
+              first(build),
+              0,
+              "the Blood compiler refused generated code\n\n" <> unshared(output) <> output
+            )
 
           native ->
             message = "the Blood compiler refused to bind native #{inspect(native.name)}"

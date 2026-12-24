@@ -175,6 +175,58 @@ The package `beam` joins the build when the source mentions it.
 
 - `beam.Pid` can be compared, copied and used as the key of a map. Blood code can only get one from Elixir and never make one up.
 - `beam.Term` is a copy of a term that Blood code can keep, for example in a resource, and give back. It cannot look inside. A term takes about a microsecond each way, and more if it is large.
+- `beam.Value` is a term that Blood code can look into, for data whose shape is not known in advance.
+
+`beam.Value` is an enum. `match` on it, or build one as a result:
+
+| Variant | Elixir |
+| --- | --- |
+| `Nil`, `Bool(bool)`, `Atom(str)` | atoms |
+| `Int(i64)`, `BigInt(std.bigint.BigInt)`, `Float(f64)` | numbers. `BigInt` only holds what does not fit into 64 bits |
+| `Text(str)`, `Bytes(Vec<u8>)` | binaries. `Text` if it is valid UTF-8 |
+| `List(Vec<beam.Value>)`, `Tuple(Vec<beam.Value>)` | lists and tuples |
+| `Map(Vec<(beam.Value, beam.Value)>)` | maps and structs, in no particular order |
+| `Pid(beam.Pid)` | pids of this node |
+| `Other(beam.Term)` | references, functions, ports, bit strings, improper lists |
+
+```blood
+// native/json.blood
+namespace json
+
+/// The sum of all integers, at any depth.
+pub fn sum(value: beam.Value) -> i64 {
+    let total: i64 = 0
+    match value {
+        .Int(n) => { total += n }
+        .List(items) => { for i in 0..items.len() { total += sum(items[i]) } }
+        .Map(entries) => { for i in 0..entries.len() { total += sum(entries[i].1) } }
+        _ => {}
+    }
+    total
+}
+
+/// Finds a key that is a string or an atom.
+pub fn name(value: beam.Value) -> Option<view beam.Value> { beam.Value.at(value, "name") }
+```
+
+```elixir
+# lib/my_app/json.ex
+defmodule MyApp.Json do
+  use Hemoplague, source: "native/json.blood"
+end
+```
+
+```elixir
+iex> MyApp.Json.sum(%{"a" => 1, "b" => [2, %{"c" => 3}]})
+6
+iex> MyApp.Json.name(%{name: "Ada"})
+"Ada"
+```
+
+- A value has at most 64 levels of lists, tuples and maps. Deeper ones raise `ArgumentError`, as an argument and as a result.
+- `Atom` in a result must name an atom that exists, or the call raises `ArgumentError`. Atoms are never freed, so making them from data could fill the table of the VM.
+- Of equal keys in a `Map`, the last one counts.
+- Known shapes are faster and safer as structs and enums.
 
 ## Resources
 
@@ -221,10 +273,11 @@ iex> MyApp.Counter.finish(counter)
 ```
 
 - A parameter reads a resource, `mut` changes it and `move` consumes it.
-- Any process may use a resource. One call at a time gets it, including calls that only read. The others wait, on a dirty scheduler and never on a normal one.
+- Any process may use a resource. Calls that only read it run at the same time. One that changes or consumes it gets it alone. Those that have to wait do so on a dirty scheduler and never on a normal one.
 - A reference works only with the module that made it, and in the same VM. After a change to the source, references from before the change are refused.
-- Results can be a resource, an `Option` of one, or the success of a `Result`. Other types cannot contain one.
-- A library holds up to 65,536 resources at a time. The next one raises `SystemLimitError`.
+- Arguments and results can contain resources: in a `Vec`, `Option`, tuple, struct, enum, or the success of a `Result`. They cannot be in a `Map`, a message, an error, a view or an `:untagged` enum. A call gets the resources inside an argument alone, also if it only reads them, and `move` consumes them all.
+- The number of resources is limited only by memory.
+- Threads must be able to share what a resource contains. For state that readers change, use the types of `std.sync`, such as `std.sync.Atomic`.
 - A [trap](safety.md#what-a-trap-costs) loses every resource of the call.
 
 ## What is copied
