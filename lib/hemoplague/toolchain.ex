@@ -3,7 +3,7 @@ defmodule Hemoplague.Toolchain do
   # Finds the Blood compiler, the C compiler and the Erlang headers. Every function returns
   # `{:ok, value}` or `{:error, message}`, where the message says what to do.
 
-  @supported_blood ["0.0.22"]
+  @supported_blood ["0.0.23"]
 
   def supported_blood, do: @supported_blood
 
@@ -159,8 +159,34 @@ defmodule Hemoplague.Toolchain do
   @doc "Runs the Blood compiler that was found, not another version that a project may pin."
   def run_blood(path, args, opts \\ []), do: run(path, ["--no-color" | args], opts)
 
+  @doc """
+  Calls `fun` with the toolchain and a directory for Blood's store of a build in `work`, removed
+  afterwards.
+
+  By default, Blood keeps about 80 MB for each module in the cache of the user and never frees them,
+  to save a third of a second. It refuses a store inside a checkout, so `_build` is no place for it.
+  """
+  def with_store(toolchain, work, fun) do
+    key = work |> Path.expand() |> :erlang.md5() |> Base.encode16(case: :lower)
+    store = Path.join(System.tmp_dir!(), "hemoplague-store-#{key}")
+
+    # A build that was killed leaves its store behind. Under the same name, the next one removes it.
+    File.rm_rf!(store)
+    # Blood also refuses directories that others can write to.
+    File.mkdir!(store)
+    File.chmod!(store, 0o700)
+
+    try do
+      fun.(Map.put(toolchain, :store, store))
+    after
+      File.rm_rf(store)
+    end
+  end
+
   def run(path, args, opts \\ []) do
+    {store, opts} = Keyword.pop(opts, :store)
     env = [{"BLOOD_TOOLCHAIN", "local"}, {"LC_ALL", "C"}]
+    env = if store, do: [{"BLOOD_DB", store} | env], else: env
     System.cmd(path, args, [stderr_to_stdout: true, env: env] ++ opts)
   end
 

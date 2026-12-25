@@ -2,6 +2,12 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
+## 0.1.2 (2026-12-25)
+
+- Supports Blood 0.0.23, and no longer 0.0.22.
+- Builds leave nothing in the new workspace cache of Blood, which would keep about 80 MB for each module.
+- Warnings that Blood prints before its answer, such as one about the permissions of its cache, no longer break a build.
+
 ## 0.1.1 (2026-12-24)
 
 - Parameters of type `[[u8]]` take a list of binaries without copying them. Until now only a `[u8]` was borrowed, and `[[u8]]` was refused.

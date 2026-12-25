@@ -8,7 +8,6 @@ defmodule Hemoplague.PackageTest do
 
   setup %{tmp_dir: tmp_dir} do
     root = Path.relative_to_cwd(tmp_dir)
-    System.put_env("BLOOD_PKG_CACHE", Path.expand("tmp/blood-packages"))
     %{root: root}
   end
 

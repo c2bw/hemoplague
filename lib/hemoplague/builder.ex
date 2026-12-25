@@ -56,7 +56,9 @@ defmodule Hemoplague.Builder do
 
     options = %{structs: build.structs, untagged: build.untagged, also: also(build)}
 
-    case Library.read(work, build.namespaces, options, toolchain) do
+    read = &Library.read(work, build.namespaces, options, &1)
+
+    case Toolchain.with_store(toolchain, work, read) do
       {:ok, library} -> library
       {:error, message} -> blood_error!(build, message, fn _ -> nil end)
     end
@@ -135,11 +137,14 @@ defmodule Hemoplague.Builder do
     stage!(build, work, [Codegen.bindings()])
     write!(Path.join([work, Codegen.bindings(), "bindings.blood"]), blood)
     write!(Path.join(work, "nif.c"), c)
-    blood!(build, toolchain, work, &Codegen.native_at_line(natives, blood, &1))
+
+    Toolchain.with_store(
+      toolchain,
+      work,
+      &blood!(build, &1, work, fn line -> Codegen.native_at_line(natives, blood, line) end)
+    )
+
     link!(toolchain, work, digest(build, code, toolchain))
-  after
-    # Blood's incremental store takes 77 MB and saves only a third of a second.
-    File.rm_rf(Path.join(work, ".blood"))
   end
 
   defp toolchain!(file) do
@@ -226,7 +231,7 @@ defmodule Hemoplague.Builder do
         ) ++
         if(build.optimize, do: ["--opt", to_string(build.optimize)], else: [])
 
-    case Toolchain.run_blood(toolchain.blood.path, args, cd: work) do
+    case Toolchain.run_blood(toolchain.blood.path, args, cd: work, store: toolchain.store) do
       {_, 0} -> :ok
       {output, _} -> blood_error!(build, String.trim(output), native_at_line)
     end

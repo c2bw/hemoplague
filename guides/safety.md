@@ -19,7 +19,7 @@ Blood's runtime itself recovers from a trap. Each exported function is a boundar
 
 A trap is for bugs. Use `fails` for errors that you expect: it cleans up, costs nothing and arrives as `{:error, reason}`.
 
-- **Memory leaks.** Blood 0.0.22 does not free what the call had allocated when it trapped, including converted arguments. We measured this without the VM, too. A function of numbers and `[u8]` that allocates nothing loses nothing. One that got a list of 10 KB loses more than 10 KB, every time.
+- **Memory leaks.** Blood 0.0.23 does not free what the call had allocated when it trapped, including converted arguments. We measured this without the VM, too. A function of numbers and `[u8]` that allocates nothing loses nothing. One that got a list of 10 KB loses more than 10 KB, every time.
 - **Resources are lost.** Every resource given to the call is gone, also those inside lists and other types, and even if the call only read it. Later calls with it raise `ArgumentError`. The memory that it held leaks. Calls that were reading it at the same time finish normally.
 
 ## What is not recovered

@@ -234,7 +234,8 @@ defmodule Hemoplague.Library do
 
   defp show(names, state) do
     args = ["--json", "show", "--sig", "--docs" | names]
-    {output, _} = Toolchain.run_blood(state.toolchain.blood.path, args, cd: state.work)
+    %{blood: %{path: path}, store: store} = state.toolchain
+    {output, _} = Toolchain.run_blood(path, args, cd: state.work, store: store)
 
     case decode(output) do
       %{"diagnostics" => [_ | _] = diagnostics} ->
@@ -261,8 +262,9 @@ defmodule Hemoplague.Library do
   defp text(diagnostic) when is_binary(diagnostic), do: diagnostic
   defp text(diagnostic), do: diagnostic["text"] || diagnostic["message"] || inspect(diagnostic)
 
+  # Blood may print warnings before its answer, such as one about the permissions of its cache.
   defp decode(output) do
-    :json.decode(output)
+    output |> String.replace(~r/\A(blood: .*\n)+/, "") |> :json.decode()
   rescue
     ErlangError -> nil
   end
@@ -434,7 +436,7 @@ defmodule Hemoplague.Library do
   end
 
   defp refined(name, base) when is_scalar(base), do: {:refined, name, base}
-  # Blood 0.0.22 cannot check a refined `str` without a trap.
+  # Blood 0.0.23 cannot check a refined `str` without a trap.
   defp refined(name, _),
     do: throw({:unsupported, "uses `#{name}`, a refinement of a type that is not a number"})
 

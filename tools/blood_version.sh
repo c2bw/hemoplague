@@ -1,9 +1,10 @@
 #!/bin/sh
 # Changes the supported version of Blood everywhere in this repository:
 #
-#     tools/blood_version.sh 0.0.23
+#     tools/blood_version.sh X.Y.Z
 #
-# Then run `mix check`, and read what guides/architecture.md and guides/safety.md claim about Blood.
+# Then add it to CHANGELOG.md, whose older entries stay as they are. Run `mix check`, and read what
+# guides/architecture.md and guides/safety.md claim about Blood.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -13,7 +14,7 @@ old=$(sed -n 's/.*@supported_blood \["\([0-9.]*\)"\].*/\1/p' lib/hemoplague/tool
 [ -n "$old" ] || { echo "no single supported version in toolchain.ex" >&2; exit 1; }
 
 pattern=$(echo "$old" | sed 's/\./\\./g')
-git grep -lF "$old" -- ':!mix.lock' | while read -r file; do
+git grep -lF "$old" -- ':!mix.lock' ':!CHANGELOG.md' | while read -r file; do
     sed "s/$pattern/$new/g" "$file" > "$file.new"
     cat "$file.new" > "$file"
     rm "$file.new"

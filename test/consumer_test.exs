@@ -65,11 +65,11 @@ defmodule Hemoplague.ConsumerCompilerTest do
   setup %{tmp_dir: tmp_dir}, do: %{app: Consumer.create!(tmp_dir)}
 
   test "rebuilds for another compiler, and keeps a build when it is unusable", %{app: app} do
-    env = Consumer.fake_blood!(app, "blood 0.0.22 (one)")
+    env = Consumer.fake_blood!(app, "blood 0.0.23 (one)")
     assert {output, 0} = Consumer.mix(app, ["compile"], env)
     assert output =~ @building
 
-    Consumer.fake_blood!(app, "blood 0.0.22 (two)")
+    Consumer.fake_blood!(app, "blood 0.0.23 (two)")
     assert {output, 0} = Consumer.mix(app, ["compile"], env)
     assert output =~ @building
     assert {output, 0} = Consumer.mix(app, ["compile"], env)

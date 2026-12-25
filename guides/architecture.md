@@ -1,6 +1,6 @@
 # Architecture
 
-What we found out about Blood 0.0.22, and the design that follows from it. Everything here was checked against the compiler and its source, not only its documentation.
+What we found out about Blood 0.0.23, and the design that follows from it. Everything here was checked against the compiler and its source, not only its documentation.
 
 ## How it works
 
@@ -46,7 +46,7 @@ Only the two exception modules are used at runtime.
 | Traps | Each export is a `setjmp` boundary. A trap jumps to it, returns zero and leaves a code and a message for the thread. **Live heap memory leaks.** |
 | Owned values behind handles | `std.hot.box_*`, a table of 65,536 slots per library. A lease that traps never frees its slot. |
 | Sharing between threads | Values have no hidden reference counts and are never copied on write, so several threads can read one. `std.sync.Shared` counts its owners atomically. The compiler refuses types that are not `Shareable`. |
-| Stack | Recursion is not checked. Converting nested terms overflows a dirty scheduler at 425 levels, and at 143 with `optimize: 0`. |
+| Stack | Recursion is not checked. Converting nested terms overflows a dirty scheduler above 419 levels, and above 143 with `optimize: 0`. |
 | Permissions | A package without `ffi` cannot use C, `std.Unsafe` or a system service. |
 | Metadata | `blood show --json --sig --docs 'math.*'` lists signatures, fields, variants and docs. It takes about two seconds for any source, as the compiler analyses its standard library each time. |
 | Reproducibility | The same input gives the same bytes, in any directory. |

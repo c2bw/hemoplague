@@ -55,6 +55,24 @@ defmodule Hemoplague.BuildTest do
     assert a == b
   end
 
+  test "warnings of Blood do not hide its answers" do
+    # Blood 0.0.22 left such a cache where the umask is 0002, and later versions warn about it.
+    root = Path.join(System.tmp_dir!(), "hemoplague-cache-#{System.pid()}")
+    cache = Path.join(root, "blood")
+    File.mkdir_p!(cache)
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.chmod!(root, 0o700)
+    File.chmod!(cache, 0o775)
+
+    assert {output, 0} =
+             System.cmd("mix", ["hemoplague.doctor"],
+               stderr_to_stdout: true,
+               env: [{"MIX_ENV", "test"}, {"XDG_CACHE_HOME", root}]
+             )
+
+    assert output =~ "Ready to build"
+  end
+
   test "mix hemoplague.doctor checks the machine" do
     assert {output, 0} =
              System.cmd("mix", ["hemoplague.doctor"],
@@ -62,7 +80,7 @@ defmodule Hemoplague.BuildTest do
                env: [{"MIX_ENV", "test"}]
              )
 
-    for name <- ["Platform", "Blood: 0.0.22", "C compiler", "Erlang headers", "Test build"],
+    for name <- ["Platform", "Blood: 0.0.23", "C compiler", "Erlang headers", "Test build"],
         do: assert(output =~ "[ok] #{name}")
 
     assert output =~ "Ready to build"

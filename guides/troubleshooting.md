@@ -11,8 +11,8 @@ Hemoplague looks at `config :hemoplague, blood: "..."`, the environment variable
 Blood changes incompatibly between releases. Install the supported version beside yours and point to it:
 
 ```sh
-sh install.sh --version 0.0.22 --no-default
-export HEMOPLAGUE_BLOOD="$HOME/.blood/toolchains/v0.0.22/blood"
+sh install.sh --version 0.0.23 --no-default
+export HEMOPLAGUE_BLOOD="$HOME/.blood/toolchains/v0.0.23/blood"
 ```
 
 To try your version anyway, set `config :hemoplague, allow_untested_blood: true`. Hemoplague ignores a `toolchain` pin in Blood projects and always uses the compiler that it found.
