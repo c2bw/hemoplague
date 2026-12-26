@@ -93,7 +93,10 @@ defmodule Hemoplague.PrecompiledTest do
           {"x86_64-pc-linux-gnu", "x86_64-linux-gnu"},
           {"aarch64-unknown-linux-gnu", "aarch64-linux-gnu"},
           {"x86_64-alpine-linux-musl", "x86_64-linux-musl"},
-          {"aarch64-apple-darwin24.1.0", "aarch64-macos"}
+          {"aarch64-apple-darwin24.1.0", "aarch64-macos"},
+          {"arm-apple-darwin20.3.0", "aarch64-macos"},
+          {"arm-unknown-linux-gnueabihf", "arm-linux-gnu"},
+          {"arm-buildroot-linux-musleabihf", "arm-linux-musl"}
         ],
         do: assert(Precompiled.target(architecture) == {:ok, target})
 

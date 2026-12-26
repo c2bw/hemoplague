@@ -2,6 +2,10 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
+## Unreleased
+
+- 32-bit ARM Linux no longer takes precompiled libraries for arm64, which it cannot load. It gets the error that there is none for its system.
+
 ## 0.1.2 (2026-12-25)
 
 - Supports Blood 0.0.23, and no longer 0.0.22.

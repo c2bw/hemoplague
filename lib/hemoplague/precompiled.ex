@@ -98,7 +98,9 @@ defmodule Hemoplague.Precompiled do
 
   defp cpu(architecture) do
     case architecture |> String.split("-") |> hd() do
-      cpu when cpu in ["aarch64", "arm64", "arm"] -> "aarch64"
+      "arm64" -> "aarch64"
+      # On Apple silicon, some builds of Erlang say arm. On Linux, that is 32-bit.
+      "arm" -> if architecture =~ "apple-darwin", do: "aarch64", else: "arm"
       cpu -> cpu
     end
   end
