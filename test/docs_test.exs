@@ -38,10 +38,9 @@ defmodule Hemoplague.DocsTest do
   doctest_file("guides/getting_started.md")
   doctest_file("guides/types.md")
 
-  test "the documentation names the supported Blood version" do
-    [version] = Hemoplague.Toolchain.supported_blood()
-
-    for file <- ["README.md", "guides/architecture.md", "CHANGELOG.md"] do
+  test "the documentation names the supported Blood versions" do
+    for version <- Hemoplague.Toolchain.supported_blood(),
+        file <- ["README.md", "guides/architecture.md", "CHANGELOG.md"] do
       assert File.read!(file) =~ version
     end
   end

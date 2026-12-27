@@ -74,13 +74,15 @@ defmodule Hemoplague.BuildTest do
   end
 
   test "mix hemoplague.doctor checks the machine" do
+    {:ok, %{version: version}} = Toolchain.blood()
+
     assert {output, 0} =
              System.cmd("mix", ["hemoplague.doctor"],
                stderr_to_stdout: true,
                env: [{"MIX_ENV", "test"}]
              )
 
-    for name <- ["Platform", "Blood: 0.0.25", "C compiler", "Erlang headers", "Test build"],
+    for name <- ["Platform", "Blood: #{version}", "C compiler", "Erlang headers", "Test build"],
         do: assert(output =~ "[ok] #{name}")
 
     assert output =~ "Ready to build"

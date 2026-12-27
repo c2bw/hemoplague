@@ -8,7 +8,7 @@ Hemoplague looks at `config :hemoplague, blood: "..."`, the environment variable
 
 ## Blood x.y.z has not been tested
 
-Blood changes incompatibly between releases. Install the supported version beside yours and point to it:
+Blood changes incompatibly between releases. Install a supported version beside yours and point to it:
 
 ```sh
 sh install.sh --version 0.0.25 --no-default

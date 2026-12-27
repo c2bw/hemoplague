@@ -3,7 +3,8 @@ defmodule Hemoplague.Toolchain do
   # Finds the Blood compiler, the C compiler and the Erlang headers. Every function returns
   # `{:ok, value}` or `{:error, message}`, where the message says what to do.
 
-  @supported_blood ["0.0.25"]
+  # Oldest first. The last one is recommended. CI tests each.
+  @supported_blood ["0.0.23", "0.0.25"]
 
   def supported_blood, do: @supported_blood
 
