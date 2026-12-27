@@ -80,7 +80,7 @@ defmodule Hemoplague.BuildTest do
                env: [{"MIX_ENV", "test"}]
              )
 
-    for name <- ["Platform", "Blood: 0.0.23", "C compiler", "Erlang headers", "Test build"],
+    for name <- ["Platform", "Blood: 0.0.25", "C compiler", "Erlang headers", "Test build"],
         do: assert(output =~ "[ok] #{name}")
 
     assert output =~ "Ready to build"

@@ -436,7 +436,7 @@ defmodule Hemoplague.Library do
   end
 
   defp refined(name, base) when is_scalar(base), do: {:refined, name, base}
-  # Blood 0.0.23 cannot check a refined `str` without a trap.
+  # Blood 0.0.25 cannot check a refined `str` without a trap.
   defp refined(name, _),
     do: throw({:unsupported, "uses `#{name}`, a refinement of a type that is not a number"})
 

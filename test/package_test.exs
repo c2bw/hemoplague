@@ -66,7 +66,7 @@ defmodule Hemoplague.PackageTest do
     source = "source: #{inspect(Path.join(root, "native"))}"
 
     error = compile_error(source, "")
-    assert error.description =~ "external dependency needs blood pkg lock"
+    assert error.description =~ "needs blood pkg lock"
     assert error.description =~ "Run `blood pkg lock` in #{root}/native"
 
     {:ok, blood} = Hemoplague.Toolchain.blood()
