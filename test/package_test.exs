@@ -28,6 +28,15 @@ defmodule Hemoplague.PackageTest do
     String.trim(output)
   end
 
+  defp repository!(root, name, files) do
+    write!(Path.join(root, name), files)
+    path = Path.expand(Path.join(root, name))
+    git!(path, ["init", "-q"])
+    git!(path, ["add", "."])
+    git!(path, ["commit", "-q", "-m", "x"])
+    {path, git!(path, ["rev-parse", "HEAD"])}
+  end
+
   defp compile(name, opts) do
     capture_io(fn ->
       Code.compile_string("defmodule #{name} do\n  use Hemoplague, #{opts}\nend", "package.ex")
@@ -37,28 +46,40 @@ defmodule Hemoplague.PackageTest do
   end
 
   test "a source can be a package with dependencies", %{root: root} do
-    write!(root, %{
-      "dep/package.blood" => "Package { name: \"shout\" }\n",
-      "dep/shout.blood" =>
-        "namespace shout\npub struct Loud { text: str }\n" <>
-          "pub fn loud(s: str) -> Loud { Loud { text: \"${s}!\" } }\n"
-    })
+    # Its types come from a dependency and from a dependency of that.
+    {size, commit} =
+      repository!(root, "size", %{
+        "package.blood" => "Package { name: \"lib.size\" }\n",
+        "size.blood" => "namespace lib.size\npub struct Size { bytes: u64 }\n"
+      })
 
-    dep = Path.join(root, "dep")
-    git!(dep, ["init", "-q"])
-    git!(dep, ["add", "."])
-    git!(dep, ["commit", "-q", "-m", "x"])
-    commit = git!(dep, ["rev-parse", "HEAD"])
+    {dep, _} =
+      repository!(root, "dep", %{
+        "package.blood" => """
+        Package {
+            name: "shout"
+            deps: [Dep { name: "lib.size", source: .Git { url: "file://#{size}", rev: "#{commit}" } }]
+        }
+        """,
+        "shout.blood" => """
+        namespace shout
+        pub struct Loud { text: str, size: lib.size.Size }
+        pub fn loud(s: str) -> Loud { Loud { text: "${s}!", size: lib.size.Size { bytes: s.len() } } }
+        """
+      })
+
+    git!(dep, ["tag", "v1"])
 
     write!(root, %{
       "native/package.blood" => """
       Package {
           name: "my-app.greet"
-          deps: [Dep { name: "shout", source: .Git { url: "file://#{Path.expand(dep)}", rev: "#{commit}" } }]
+          deps: [Dep { name: "shout", source: .Git { url: "file://#{dep}", tag: "v1" } }]
       }
       """,
       "native/greet.blood" =>
-        "namespace greet\npub fn hello(s: str) -> shout.Loud { shout.loud(s) }\n",
+        "namespace greet\npub fn hello(s: str) -> shout.Loud { shout.loud(s) }\n" <>
+          "pub fn same(pid: beam.Pid) -> beam.Pid { pid }\n",
       # Not part of a build.
       "native/greet_tests.blood" => "namespace other\ntest \"x\" { assert false }\n"
     })
@@ -77,7 +98,8 @@ defmodule Hemoplague.PackageTest do
              )
 
     module = compile("Hemoplague.Test.Packaged", source)
-    assert module.hello("abc") == %{text: "abc!"}
+    assert module.hello("abc") == %{text: "abc!", size: %{bytes: 3}}
+    assert module.same(self()) == self()
     refute module.__mix_recompile__?()
 
     # The lock is an input like the sources.
@@ -87,9 +109,18 @@ defmodule Hemoplague.PackageTest do
 
   test "a package can use the types of the VM", %{root: root} do
     code = "namespace p\npub fn same(pid: beam.Pid) -> beam.Pid { pid }\n"
-    write!(root, %{"p/package.blood" => "Package { name: \"p\" }\n", "p/p.blood" => code})
-    source = "source: #{inspect(Path.join(root, "p"))}"
-    assert compile("Hemoplague.Test.PackagedVm", source).same(self()) == self()
+
+    # `blood pkg lock` refuses a manifest that names `beam`, so Hemoplague adds it in its copy.
+    for {manifest, i} <-
+          Enum.with_index([
+            "Package { name: \"p\" }\n",
+            "// deps: []\nPackage {\n    name: \"p\"\n    test_deps: []\n    deps: [\n    ]\n}\n"
+          ]) do
+      write!(root, %{"p#{i}/package.blood" => manifest, "p#{i}/p.blood" => code})
+      source = "source: #{inspect(Path.join(root, "p#{i}"))}"
+      assert compile("Hemoplague.Test.PackagedVm#{i}", source).same(self()) == self()
+      assert File.read!(Path.join(root, "p#{i}/package.blood")) == manifest
+    end
   end
 
   test "the manifest of the source cannot grant itself access", %{root: root} do

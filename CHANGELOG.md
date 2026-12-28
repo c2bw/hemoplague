@@ -2,6 +2,11 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
+## 0.1.4 (2026-12-28)
+
+- Supports Blood 0.0.26 as well as 0.0.25 and 0.0.23.
+- Blood packages can use the types of `beam` with Blood 0.0.26, which refuses packages that are not in `deps`. Hemoplague adds `beam` itself, so leave it out of `package.blood`.
+
 ## 0.1.3 (2026-12-27)
 
 - Supports Blood 0.0.25 as well as 0.0.23. Blood 0.0.24 is left out, as it refuses some valid code.

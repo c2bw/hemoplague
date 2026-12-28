@@ -183,7 +183,7 @@ defmodule Hemoplague.Builder do
     write!(
       Path.join(work, manifest),
       if(build.package,
-        do: File.read!(manifest),
+        do: manifest |> File.read!() |> with_deps(beam),
         else:
           "Package { name: \"native\", deps: [#{Enum.map_join(beam, &"Dep { name: #{inspect(&1)} }")}] }\n"
       )
@@ -193,13 +193,79 @@ defmodule Hemoplague.Builder do
     if File.regular?(lock(build)),
       do: File.cp!(lock(build), Path.join(work, "package.lock"))
 
+    # Since 0.0.26, a package must list each one whose types it uses, and the bindings use those of
+    # the source, which can be from any of its dependencies.
+    deps =
+      ["Dep { name: \"#{name}\", caps: [] }"] ++
+        for(_ <- beam, do: "Dep { name: \"beam\", caps: [], allow_ffi: true }") ++ locked(build)
+
     write!(Path.join([work, bindings, "package.blood"]), """
     Package {
         name: "#{bindings}"
-        deps: [Dep { name: "#{name}", caps: [] }#{if beam != [], do: ", Dep { name: \"beam\", caps: [], allow_ffi: true }"}]
+        deps: [#{Enum.join(deps, ", ")}]
         ffi: .Some { value: Ffi { symbols: ["hp_*"] } }
     }
     """)
+  end
+
+  # Adds `beam` to a manifest of the user, on a line that is there so that lines keep their numbers.
+  # They cannot write it themselves: `blood pkg lock` refuses it, as it is not in their directory.
+  defp with_deps(manifest, []), do: manifest
+
+  defp with_deps(manifest, ["beam"]) do
+    dep = "Dep { name: \"beam\" }"
+    blank = &String.duplicate(" ", byte_size(&1))
+    strings_and_comments = ~r{"(?:\\.|[^"\\])*"|//[^\n]*}
+
+    code =
+      Regex.replace(strings_and_comments, manifest, fn
+        "\"beam\"" -> "\"beam\""
+        other -> blank.(other)
+      end)
+
+    insert = fn {at, length}, text ->
+      {before, rest} = :erlang.split_binary(manifest, at + length)
+      before <> text <> rest
+    end
+
+    cond do
+      code =~ ~r/\bname:\s*"beam"/ ->
+        manifest
+
+      found = Regex.run(~r/\bdeps:\s*\[/, code, return: :index) ->
+        insert.(hd(found), dep <> ", ")
+
+      found = Regex.run(~r/\bPackage\s*\{/, code, return: :index) ->
+        insert.(hd(found), " deps: [#{dep}], ")
+
+      true ->
+        manifest
+    end
+  end
+
+  # A `Dep` for each package in the lock. Blood compares it with the lock, so it must ask for the
+  # same revision in the same way.
+  defp locked(build) do
+    text = if File.regular?(lock(build)), do: File.read!(lock(build)), else: ""
+
+    for [_, entry] <- Regex.scan(~r/\bLockedDep \{(.*?)\n\s*\}/s, text) do
+      fields =
+        for [_, key, value] <- Regex.scan(~r/^\s*(\w+): "(.*)"\s*$/m, entry),
+            into: %{},
+            do: {key, value}
+
+      {kind, revision} =
+        case fields do
+          %{"ref" => "refs/tags/" <> tag} -> {"tag", tag}
+          %{"ref" => "refs/heads/" <> branch} -> {"branch", branch}
+          _ -> {"rev", fields["rev"] || fields["commit"]}
+        end
+
+      path = if fields["path"], do: ", path: \"#{fields["path"]}\""
+
+      "Dep { name: \"#{fields["name"]}\", caps: [], " <>
+        "source: .Git { url: \"#{fields["url"]}\", #{kind}: \"#{revision}\"#{path} } }"
+    end
   end
 
   defp stage_beam!(work) do
@@ -319,7 +385,7 @@ defmodule Hemoplague.Builder do
   defp first(build), do: build |> contents() |> hd() |> elem(0)
 
   defp advice(%{package: %{root: root}}, output) do
-    if output =~ "package.lock",
+    if output =~ "package.lock" and not (output =~ "edge: capability"),
       do: "\n\nRun `blood pkg lock` in #{root}, and keep package.lock in version control.",
       else: ""
   end
