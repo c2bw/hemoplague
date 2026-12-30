@@ -2,6 +2,10 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
+## 0.1.5 (2026-12-30)
+
+- Supports Blood 0.0.27 and 0.0.28 as well as 0.0.26, 0.0.25 and 0.0.23.
+
 ## 0.1.4 (2026-12-28)
 
 - Supports Blood 0.0.26 as well as 0.0.25 and 0.0.23.

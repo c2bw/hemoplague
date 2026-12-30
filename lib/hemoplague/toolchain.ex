@@ -4,7 +4,7 @@ defmodule Hemoplague.Toolchain do
   # `{:ok, value}` or `{:error, message}`, where the message says what to do.
 
   # Oldest first. The last one is recommended. CI tests each.
-  @supported_blood ["0.0.23", "0.0.25", "0.0.26"]
+  @supported_blood ["0.0.23", "0.0.25", "0.0.26", "0.0.27", "0.0.28"]
 
   def supported_blood, do: @supported_blood
 
