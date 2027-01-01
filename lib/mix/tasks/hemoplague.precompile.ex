@@ -20,7 +20,7 @@ defmodule Mix.Tasks.Hemoplague.Precompile do
   """
   use Mix.Task
 
-  alias Hemoplague.{Builder, Precompiled}
+  alias Hemoplague.{Builder, Precompiled, Toolchain}
 
   @impl true
   def run(args) do
@@ -34,6 +34,7 @@ defmodule Mix.Tasks.Hemoplague.Precompile do
   defp build(directory) do
     # The libraries must come from here, not from an earlier release.
     System.put_env("HEMOPLAGUE_BUILD", "1")
+    if cpu = Toolchain.portable_cpu(), do: System.put_env("BLOOD_CPU", cpu)
     Mix.Task.run("compile", ["--force"])
     File.mkdir_p!(directory)
 

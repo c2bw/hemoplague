@@ -6,6 +6,9 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 
 - Supports Blood 0.0.29 and 0.0.30 as well as 0.0.28, 0.0.27, 0.0.26, 0.0.25 and 0.0.23.
 - Blood 0.0.30 needs Clang 18 or later, or Apple Clang 17, to build for arm64.
+- `mix hemoplague.precompile` builds Linux libraries that run on every x86-64 or arm64 processor. Until now they needed AVX2 on x86-64, or the dot product instructions on arm64, and could crash the VM without them. **Authors of precompiled packages should publish them again.**
+- `config :hemoplague, cpu: ...` chooses the processor to build for, as the environment variable `BLOOD_CPU` does. A change of either now rebuilds the library.
+- A `package.blood` that lists its `deps` before its `name` no longer takes the name of a dependency.
 
 ## 0.1.5 (2026-12-30)
 

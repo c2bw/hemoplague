@@ -39,6 +39,16 @@ For each release:
 
 A library runs on Erlang/OTP 27 and later, whichever version it was built with. Build on the **oldest glibc** that you support: a library does not run on an older one.
 
+### Processors
+
+On Linux, `mix hemoplague.precompile` builds for `generic`, so that the library runs on every x86-64 or arm64 processor. Blood's own default is faster for some code, but needs AVX2 on x86-64 and the dot product instructions on arm64. On a processor without them, the library would crash the VM of your user. On macOS the default fits all of Apple silicon, and is used.
+
+If you know where your library runs, choose the processor with `BLOOD_CPU` or `config :hemoplague, cpu: ...`:
+
+```sh
+BLOOD_CPU=x86-64-v3 mix hemoplague.precompile --output precompiled
+```
+
 ### Building for another system
 
 `HEMOPLAGUE_TARGET` and a C compiler for that system replace a machine of that kind. This is the only way for Alpine Linux, where Blood itself does not run:
