@@ -203,7 +203,14 @@ defmodule Hemoplague.Precompiled do
       {:ok, _} = Application.ensure_all_started(app)
     end
 
-    ssl = [
+    with {:ok, ssl} <- ssl(url), do: request(url, ssl)
+  end
+
+  @doc "The options for an encrypted connection, which needs the certificates of the system."
+  def ssl("http://" <> _), do: {:ok, []}
+
+  def ssl(url) do
+    options = [
       verify: :verify_peer,
       depth: 4,
       cacerts: :public_key.cacerts_get(),
@@ -212,7 +219,16 @@ defmodule Hemoplague.Precompiled do
       ]
     ]
 
-    options = [ssl: ssl, timeout: 120_000, connect_timeout: 15_000]
+    {:ok, [ssl: options]}
+  rescue
+    _ ->
+      {:error,
+       "#{url} could not be downloaded, as this system has no certificates of authorities. " <>
+         "Install them, on Linux usually with the package ca-certificates"}
+  end
+
+  defp request(url, ssl) do
+    options = ssl ++ [timeout: 120_000, connect_timeout: 15_000]
 
     case :httpc.request(:get, {String.to_charlist(url), []}, options, body_format: :binary) do
       {:ok, {{_, 200, _}, _, body}} -> {:ok, body}

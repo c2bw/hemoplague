@@ -59,7 +59,7 @@ iex> MyApp.Text.ascii?("Blüte")
 false
 ```
 
-Natives take their documentation and typespecs from the Blood source. They are ordinary functions: they can be captured, documented and mocked behind a behaviour.
+Natives take their documentation and typespecs from the Blood source. An `@spec` of your own takes the place of the generated one. Write it before the `native`, if there is one. They are ordinary functions: they can be captured, documented and mocked behind a behaviour.
 
 ## Change it
 

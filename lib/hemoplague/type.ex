@@ -64,8 +64,24 @@ defmodule Hemoplague.Type do
   end
 
   @doc "Whether a value of the type is or contains a resource."
-  def resource?({:resource, _}, _), do: true
-  def resource?(type, types), do: type |> children(types) |> Enum.any?(&resource?(&1, types))
+  def resource?(type, types),
+    do: [type] |> closure(types) |> Enum.any?(&match?({:resource, _}, &1))
+
+  @doc "Whether a value of the type can contain another one of it."
+  def recursive?({kind, _} = type, types) when kind in [:struct, :enum],
+    do: type in (type |> children(types) |> closure(types))
+
+  def recursive?(_, _), do: false
+
+  @doc "These types and all that are inside of them, each once."
+  def closure(found, types), do: closure(found, types, [])
+  defp closure([], _, seen), do: Enum.reverse(seen)
+
+  defp closure([type | rest], types, seen) do
+    if type in seen,
+      do: closure(rest, types, seen),
+      else: closure(children(type, types) ++ rest, types, [type | seen])
+  end
 
   @doc "The types in a definition."
   def inner(%{kind: :struct, fields: fields}), do: Enum.map(fields, & &1.type)
@@ -170,11 +186,16 @@ defmodule Hemoplague.Type do
     end
   end
 
+  # An enum that contains itself.
+  def describe({:enum, name}, types) when not is_map_key(types, name), do: "a #{name}"
+
   def describe({:enum, name}, types) do
+    inside = Map.delete(types, name)
+
     variants =
       Enum.map_join(types[name].variants, ", ", fn
         %{payload: {:bare, type}} ->
-          describe(type, types)
+          describe(type, inside)
 
         %{payload: :none, atom: atom} ->
           inspect(atom)
@@ -224,8 +245,14 @@ defmodule Hemoplague.Type do
     quote(do: unquote(success) | {:error, unquote(spec(error, types))})
   end
 
-  def spec({:struct, name}, types) do
-    case types[name] do
+  # A type that contains itself.
+  def spec({kind, name}, types) when kind in [:struct, :enum] and not is_map_key(types, name),
+    do: quote(do: term())
+
+  def spec({:struct, name}, all) do
+    types = Map.delete(all, name)
+
+    case all[name] do
       %{fields: [], atom: atom} ->
         atom
 
@@ -237,8 +264,10 @@ defmodule Hemoplague.Type do
     end
   end
 
-  def spec({:enum, name}, types) do
-    types[name].variants
+  def spec({:enum, name}, all) do
+    types = Map.delete(all, name)
+
+    all[name].variants
     |> Enum.map(fn
       %{payload: {:bare, type}} ->
         spec(type, types)

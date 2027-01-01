@@ -57,5 +57,10 @@ defmodule Hemoplague.Job do
   Returns at once. Its message still comes, whenever the Blood code ends.
   """
   @spec cancel(t()) :: :ok
-  def cancel(%__MODULE__{module: module, ref: ref}), do: module.__hemoplague_cancel__(ref)
+  def cancel(%__MODULE__{module: module, ref: ref}) do
+    module.__hemoplague_cancel__(ref)
+  rescue
+    # The module was loaded again, or is gone. Its old library ends the job as it likes.
+    _ in [ArgumentError, UndefinedFunctionError, Hemoplague.LoadError] -> :ok
+  end
 end

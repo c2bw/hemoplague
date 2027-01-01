@@ -39,6 +39,12 @@ pub fn check(key: str) -> () fails { Problem } {
     if key == "" { fail Problem.Empty }
 }
 
+/// Runs until nobody wants the result, one call after the other.
+pub fn hold(mut cell: Cell) -> u64 needs { beam.Vm } {
+    let n: u64 = 0
+    while !beam.Vm.cancelled() { n = (n + 1) % 1000 }
+    n
+}
 /// Runs until nobody wants the result.
 pub fn wait(to: beam.Pid) -> u64 needs { beam.Vm, Events } {
     let _ = Events.send(to, .Progress(0))

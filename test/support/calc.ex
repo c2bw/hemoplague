@@ -13,5 +13,6 @@ defmodule Hemoplague.Test.Calc do
   native :heap, [:u64, :u64], :u64
   native :heap_dirty, [:u64, :u64], :u64, function: "heap", schedule: :dirty_cpu
   native :recurse, [:u64], :u64
+  native :recurse_in_thread, [:u64], :u64, function: "recurse", schedule: :thread
   native :recurse_dirty, [:u64], :u64, function: "recurse", schedule: :dirty_cpu
 end

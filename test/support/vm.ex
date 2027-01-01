@@ -21,6 +21,7 @@ defmodule Hemoplague.Test.Vm do
   native :count_in_thread, function: "count", schedule: :thread
   native :ratio_in_thread, function: "ratio", schedule: :thread
   native :wait, schedule: :thread
+  native :hold, schedule: :thread
   # Discovery binds what no `native` names.
   native :find
   native :check

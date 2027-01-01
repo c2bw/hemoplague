@@ -131,6 +131,45 @@ iex> MyApp.Scalar.show("x")
 "text x"
 ```
 
+## Types that contain themselves
+
+A struct or an enum can contain itself, for example in a syntax tree. Blood needs no pointers for it.
+
+```blood
+// native/calc.blood
+namespace calc
+
+pub enum Expr { Number(i64), Negative(Expr), Sum(Vec<Expr>) }
+
+pub fn eval(x: Expr) -> i64 {
+    match x {
+        .Number(n) => n,
+        .Negative(inner) => 0 - eval(inner),
+        .Sum(parts) => {
+            let sum: i64 = 0
+            for part in parts { sum += eval(part) }
+            sum
+        }
+    }
+}
+```
+
+```elixir
+# lib/my_app/calc.ex
+defmodule MyApp.Calc do
+  use Hemoplague, source: "native/calc.blood"
+end
+```
+
+```elixir
+iex> MyApp.Calc.eval({:sum, [{:number, 5}, {:negative, {:number, 2}}]})
+3
+```
+
+- A value has at most 64 levels of such types, as an argument and as a result. Deeper ones raise `ArgumentError`. Types with dozens of fields get fewer, so that they never exhaust the [stack](safety.md#what-crashes-the-vm).
+- The typespec has `term()` for the inner levels.
+- Such a type cannot contain a resource. With the option `:untagged`, it can contain itself in only one variant for lists, one for maps and one for tuples.
+
 ## Raising errors
 
 `raise: true` makes a native return the value alone and raise the error. If the error is an Elixir exception, it is raised as such.
@@ -175,7 +214,7 @@ Any other error is raised as an `ErlangError` with the error in `original`.
 The package `beam` joins the build when the source mentions it.
 
 - `beam.Pid` can be compared, copied and used as the key of a map. Blood code can only get one from Elixir and never make one up.
-- `beam.Term` is a copy of a term that Blood code can keep, for example in a resource, and give back. It cannot look inside. A term takes about a microsecond each way, and more if it is large.
+- `beam.Term` is a copy of a term that Blood code can keep, for example in a resource, and give back. It cannot look inside. A reference in it, such as to a resource, does not keep that alive. A term takes about a microsecond each way, and more if it is large.
 - `beam.Value` is a term that Blood code can look into, for data whose shape is not known in advance.
 
 `beam.Value` is an enum. `match` on it, or build one as a result:
@@ -317,11 +356,13 @@ iex> MyApp.Columns.sums([<<1, 2, 3>>, <<>>, <<250, 10>>])
 
 A parameter that is a slice of numbers, such as `[f64]` or `[i32]`, gets a list in one block of memory that Hemoplague fills before your code runs. Prefer it to `Vec<f64>`, unless your code changes or keeps the numbers: a list of a million floats arrives in 13 instead of 33 ms, and a trap does not leak it.
 
-All other terms are converted: `Vec<u8>`, strings, lists and so on are built in Blood's memory for the call and freed after it. Results are copied into the heap of the process, except for parts of an argument, see below. A function may return a view, such as `view str` or `[T]`, to save a copy in Blood.
+A parameter `str` is read where it is, too, after a check that it is valid UTF-8. `move text: str` gets a copy of its own.
+
+All other terms are converted: `Vec<u8>`, lists, maps and so on are built in Blood's memory for the call and freed after it. Results are copied into the heap of the process, except for parts of an argument, see below. A function may return a view, such as `view str` or `[T]`, to save a copy in Blood.
 
 ### Parts of an argument
 
-A `[u8]` in a result that lies inside of a `[u8]` argument is not copied either. Elixir gets a part of the original binary, as from `binary_part/3`. This works at any place in a result, such as in a list, a tuple or a struct:
+A `[u8]` or `view str` in a result that lies inside of a `[u8]` or `str` argument is not copied either. Elixir gets a part of the original binary, as from `binary_part/3`. This works at any place in a result, such as in a list, a tuple or a struct:
 
 ```blood
 // native/lines.blood

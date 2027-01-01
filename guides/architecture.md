@@ -68,7 +68,9 @@ Only the two exception modules are used at runtime.
 
 **Resources inside other types are found first.** Generated code checks the whole argument and lists its resources before any lock is taken. So a wrong element at the end of a list leaves the resources before it alone, and all locks are taken together, in order.
 
-**A limit for the depth of terms.** `beam.Value` is converted by recursion. The limit of 64 levels needs less than half of the smallest stack.
+**A limit for the depth of terms.** `beam.Value` is converted by recursion. The limit of 64 levels needs less than half of the smallest stack. Types that contain themselves are, too, and a level of a large one can need 8 KB. So their converters also measure the stack, and stop at 128 KB.
+
+**Blood's store is kept between builds.** The compiler keeps what it knows about a module there, about 4 MB, and a rebuild after a change takes 2.8 instead of 4.4 seconds. The stores are in the cache of the user, or in `HEMOPLAGUE_CACHE`, as Blood refuses them inside of a checkout. Those that no build used for 30 days are deleted. Blood before 0.0.26 needs 80 MB for each, so those are not kept.
 
 **Generated Blood exports.** We could ask users to write `@export`. Generating it instead has three benefits: sources stay free of boilerplate; the Blood compiler checks each export against the real function, so a wrong type cannot become an ABI mismatch; and the exports live in a package of their own, so the user's package needs no `ffi` permission.
 

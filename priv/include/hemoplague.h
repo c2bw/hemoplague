@@ -153,6 +153,8 @@ HP_UNUSED static ERL_NIF_TERM hp_error(ErlNifEnv *env, const char *module, const
  * it is the argument itself. Written from the inside to the outside, only after a term was refused. */
 static _Thread_local char hp_place[160];
 static _Thread_local const char *hp_expected;
+/* Whether an argument was refused because of its depth. */
+static _Thread_local bool hp_too_deep;
 
 /* `step` is how to get from a term to the one inside that `hp_place` starts from. */
 HP_UNUSED static void hp_wrong_at(const char *step, const char *expected)
@@ -170,6 +172,14 @@ HP_UNUSED static void hp_wrong_at(const char *step, const char *expected)
 HP_UNUSED static ERL_NIF_TERM hp_argument_error(ErlNifEnv *env, int position, const char *function,
                                                 const char *message)
 {
+    if (hp_too_deep) {
+        char deep[400];
+        hp_too_deep = false;
+        hp_place[0] = '\0';
+        enif_snprintf(deep, sizeof(deep), "argument %d of %s has too many levels: at most 64, and fewer if the type is large", position,
+                      function);
+        return hp_error(env, "Elixir.ArgumentError", deep);
+    }
     if (hp_place[0] == '\0')
         return hp_error(env, "Elixir.ArgumentError", message);
 
@@ -202,6 +212,7 @@ HP_UNUSED static ERL_NIF_TERM hp_trap_error(ErlNifEnv *env, const char *function
 {
     ERL_NIF_TERM keys[6], values[6];
     hp_place[0] = '\0';
+    hp_too_deep = false;
     keys[2] = enif_make_atom(env, "function");
     values[2] = hp_binary(env, function);
     keys[3] = enif_make_atom(env, "kind");
@@ -311,10 +322,14 @@ HP_GET_NUMBERS(u64, uint64_t)
 HP_GET_NUMBERS(f32, float)
 HP_GET_NUMBERS(f64, double)
 
+/* Set when the library loads. */
+static ERL_NIF_TERM hp_true, hp_false;
+
 HP_UNUSED static bool hp_get_bool(ErlNifEnv *env, ERL_NIF_TERM term, bool *out)
 {
-    *out = enif_is_identical(term, enif_make_atom(env, "true"));
-    return *out || enif_is_identical(term, enif_make_atom(env, "false"));
+    (void)env;
+    *out = term == hp_true;
+    return *out || term == hp_false;
 }
 
 /* Borrows the bytes: they stay valid and unchanged until the NIF returns. */

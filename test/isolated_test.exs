@@ -23,6 +23,36 @@ defmodule Hemoplague.IsolatedTest do
     end
   end
 
+  test "a job has a stack of 8 MB" do
+    # A dirty scheduler dies of a tenth of this.
+    assert {output, 0} =
+             vm("""
+             alias Hemoplague.{Job, Test.Calc}
+             IO.write(is_integer(Job.await(Calc.recurse_in_thread(50_000), 30_000)))
+             """)
+
+    assert output == "true"
+  end
+
+  test "1,024 jobs can run at a time in a library" do
+    assert {output, 0} =
+             vm("""
+             alias Hemoplague.{Job, Test.Vm}
+             # All but one wait for the resource, so they need no processor.
+             cell = Vm.cell(1)
+             jobs = for _ <- 1..1024, do: Vm.hold(cell)
+             IO.inspect(catch_error.(fn -> Vm.hold(cell) end))
+             Enum.each(jobs, &Job.cancel/1)
+             for job <- jobs, do: {:ok, _} = Job.yield(job, 60_000)
+             job = Vm.hold(cell)
+             Job.cancel(job)
+             IO.inspect(elem(Job.yield(job, 10_000), 0))
+             """)
+
+    assert output =~ "SystemLimitError"
+    assert String.ends_with?(output, ":ok\n")
+  end
+
   # Reads /proc.
   @tag :linux
   test "the library stays mapped after its module is gone, and the VM stops cleanly" do
