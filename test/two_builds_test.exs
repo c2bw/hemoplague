@@ -38,13 +38,14 @@ defmodule Hemoplague.TwoBuildsTest do
     # Deleting it in its place takes time, in which another build can put its files there and lose
     # some of them. If no file can be deleted, only a move makes room.
     [work, new] = for name <- ["Work", "New"], do: Path.join(tmp_dir, name)
-    for directory <- [work, new], do: File.mkdir_p!(directory)
-    File.write!(Path.join(work, "old"), "")
+    inside = Path.join(work, "inside")
+    for directory <- [inside, new], do: File.mkdir_p!(directory)
+    File.write!(Path.join(inside, "old"), "")
     File.write!(Path.join(new, "new"), "")
-    File.chmod!(work, 0o500)
+    File.chmod!(inside, 0o500)
 
     on_exit(fn ->
-      for path <- Path.wildcard(Path.join(tmp_dir, "*")), do: File.chmod!(path, 0o700)
+      for path <- Path.wildcard(Path.join(tmp_dir, "*/inside")), do: File.chmod!(path, 0o700)
     end)
 
     Hemoplague.Toolchain.replace(new, work)
@@ -77,6 +78,9 @@ defmodule Hemoplague.TwoBuildsTest do
     assert length(stores(tmp)) <= 1
 
     File.rm!(Path.join(app, "lib/bad.ex"))
+    # The library itself may have been ready in time.
+    source = File.read!(Path.join(app, "native/math.blood"))
+    Consumer.write!(app, "native/math.blood", source <> "pub fn two() -> i64 { 2 }\n")
     directory = Path.join(app, "_build/dev/lib/consumer/hemoplague")
     # By a process of another container, which may still run, and one that cannot.
     for name <- ["Consumer~00000000-1", "Gone~00000000-2"],
