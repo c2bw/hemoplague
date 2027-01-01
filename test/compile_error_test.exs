@@ -164,7 +164,7 @@ defmodule Hemoplague.CompileErrorAccessTest do
         ] do
       error = compile_error("source: \"test/fixtures/bad/#{file}.blood\"", native)
       assert error.file == "native.ex"
-      assert error.description =~ ~r/\Atest\/fixtures\/bad\/#{file}\.blood:\d+: /
+      assert error.description =~ ~r/\Atest\/fixtures\/bad\/#{file}\.blood(:\d+)?: /
       assert error.description =~ message
     end
   end

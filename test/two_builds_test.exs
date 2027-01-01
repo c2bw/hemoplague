@@ -84,6 +84,16 @@ defmodule Hemoplague.TwoBuildsTest do
     File.touch!(Path.join(directory, "Gone~00000000-2"), System.os_time(:second) - 7200)
     assert {_, 0} = Consumer.mix(app, ["compile"], env)
     assert unfinished(cache) == []
+
+    assert Enum.sort(File.ls!(directory)) ==
+             ["Consumer", "Consumer.library", "Consumer~00000000-1"]
+
+    # Those of older versions are too large to keep.
+    {:ok, %{version: version}} = Hemoplague.Toolchain.blood()
+    if Version.match?(version, ">= 0.0.26"), do: assert_kept(app, cache, env)
+  end
+
+  defp assert_kept(app, cache, env) do
     assert [store] = stores(cache)
 
     # The next build starts from there. One that nobody used for long goes away.
@@ -96,12 +106,15 @@ defmodule Hemoplague.TwoBuildsTest do
     assert {_, 0} = Consumer.mix(app, ["compile"], env)
     assert stores(cache) == [store]
     assert File.exists?(Path.join([cache, "stores", store, "marker"]))
-
-    assert Enum.sort(File.ls!(directory)) ==
-             ["Consumer", "Consumer.library", "Consumer~00000000-1"]
   end
 
-  defp stores(cache), do: File.ls!(Path.join(cache, "stores"))
+  defp stores(cache) do
+    case File.ls(Path.join(cache, "stores")) do
+      {:ok, names} -> names
+      {:error, :enoent} -> []
+    end
+  end
+
   defp unfinished(cache), do: Enum.filter(stores(cache), &(&1 =~ "~"))
 
   test "a cache that Blood would refuse does not matter", %{tmp_dir: tmp_dir} do
