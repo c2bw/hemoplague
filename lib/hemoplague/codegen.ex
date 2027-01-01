@@ -39,7 +39,7 @@ defmodule Hemoplague.Codegen do
     |> String.split("\n")
     |> Enum.take(line)
     |> Enum.reverse()
-    |> Enum.find_value(&Regex.run(~r/\A@export\("hp_f(\d+)"\)/, &1))
+    |> Enum.find_value(&Regex.run(~r/\A@(?:export\("hp_f|budget\(.*\) fn limited)(\d+)/, &1))
     |> case do
       [_, index] -> Enum.at(natives, String.to_integer(index))
       nil -> nil
