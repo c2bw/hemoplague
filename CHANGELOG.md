@@ -2,7 +2,7 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
-## Unreleased
+## 0.1.7 (2027-01-01)
 
 - A `[u8]` in a result that is a part of a `[u8]` argument is no longer copied, also in lists, tuples, structs and enums. Elixir gets a part of the original binary, as from `binary_part/3`. Such a part keeps the whole binary in memory: use `:binary.copy/1` if you hold a small one for long. Parts of up to 64 bytes are still copied.
 - `native :parse, max_steps: 1_000_000` ends a call with a `Hemoplague.TrapError` after that many steps, also in an endless loop or a recursion that would exhaust the stack.
@@ -17,6 +17,7 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 - An integer in a result that is too large for Erlang raises an `ArithmeticError`. Before, it became `nil`.
 - A module that defines a function with the name and arity of a native that Hemoplague found no longer compiles. Before, the native replaced the function silently.
 - Fields and functions may have names that are keywords of Blood, such as `match`. Types may be called `Map`, `Vec`, `Option` or `Result`.
+- A struct with a resource may have fields called `v0` or `v1`.
 - A function with a refined string or an unusual default value no longer keeps the whole module from compiling.
 - Structs and enums can contain themselves, such as syntax trees, up to 64 levels.
 - A parameter `str` is no longer copied: 1 MB arrives in 0.02 instead of 0.8 ms. A `view str` in a result that is a part of it is not copied either.

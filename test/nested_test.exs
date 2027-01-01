@@ -122,4 +122,12 @@ defmodule Hemoplague.NestedTest do
 
     assert Nested.sum(items) == 190 + 2000
   end
+
+  test "fields may have the names of generated variables" do
+    versions = Nested.versions(1)
+    assert versions.v0 == 2
+    # Twice, as the first call must give the resources back to the right fields.
+    for _ <- 1..2, do: assert(Nested.sum_versions(versions) == 1 + 20 + 300)
+    assert {Nested.number(versions.v1), Nested.number(versions.v2)} == {1, 3}
+  end
 end

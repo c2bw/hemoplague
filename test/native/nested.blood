@@ -60,3 +60,7 @@ pub fn reverse(move items: Vec<Item>) -> Vec<Item> {
     while items.len() > 0 { out.push(try { items.pop()? } catch { std.NotFound { .. } => return out }) }
     out
 }
+/// Fields with the names that generated code gives to values.
+pub struct Versions { v1: Item, v0: u64, v2: Item }
+pub fn versions(n: u64) -> Versions { Versions { v1: Item { n: n }, v0: n + 1, v2: Item { n: n + 2 } } }
+pub fn sum_versions(x: Versions) -> u64 { x.v1.n + x.v0 * 10 + x.v2.n * 100 }
