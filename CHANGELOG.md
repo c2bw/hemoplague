@@ -5,6 +5,7 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 ## Unreleased
 
 - A `[u8]` in a result that is a part of a `[u8]` argument is no longer copied, also in lists, tuples, structs and enums. Elixir gets a part of the original binary, as from `binary_part/3`. Such a part keeps the whole binary in memory: use `:binary.copy/1` if you hold a small one for long. Parts of up to 64 bytes are still copied.
+- The safety guide says how to enlarge the stack of dirty schedulers.
 
 ## 0.1.6 (2027-01-01)
 

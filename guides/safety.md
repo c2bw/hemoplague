@@ -27,6 +27,8 @@ A trap is for bugs. Use `fails` for errors that you expect: it cleans up, costs 
 These end the VM, and no `rescue` helps:
 
 - **Exhausting the stack.** Blood does not check its depth. In our test, 100,000 nested calls of a small function crashed the VM, on normal and dirty schedulers. A dirty scheduler has a stack of only 320 KB by default. Do not recurse to a depth that depends on input; use a loop. A `beam.Value` from Elixir has at most 64 levels, so recursion over one is fine if each step needs little of the stack.
+
+  If you cannot avoid deep recursion, give it more room. The flag `+sssdcpu 8192` of Erlang, in `vm.args` or `ELIXIR_ERL_OPTIONS`, raises the stack of each dirty CPU scheduler from 320 KB to 64 MB, and `schedule: :thread` has 8 MB without a flag. In our test, a small function that crashed a dirty scheduler at 20,000 nested calls then ran with 1,000,000 on the larger stack, and with 200,000 on a thread. This moves the limit and does not remove it.
 - **Traps that Blood marks as fatal**, when its runtime finds its own state corrupt. The VM exits with status 101.
 - **Bugs in the Blood compiler or runtime.** Both are pre-alpha.
 - **The kernel's out-of-memory killer.** Linux often grants memory that it does not have, so a large allocation may succeed and kill the VM later.
