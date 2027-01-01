@@ -26,7 +26,7 @@ fn dec_integer(env: u64, term: u64) -> std.bigint.BigInt needs { Nif } fails { B
 
 fn hex_digit(byte: u8) -> u8 { if byte >= 97 { byte - 87 } else { byte - 48 } }
 
-fn enc_integer(env: u64, x: view std.bigint.BigInt) -> u64 needs { Nif } {
+fn enc_integer(env: u64, x: view std.bigint.BigInt) -> u64 needs { Nif } fails { Stop } {
     if x.bit_len() < 64 { return Nif.make_i64(env, x.to_i64_wrapping()) }
     let text = x.abs().to_str_radix(16)
     let hex: [u8] = text
@@ -46,6 +46,9 @@ fn enc_integer(env: u64, x: view std.bigint.BigInt) -> u64 needs { Nif } {
         data.push(high * 16 + low)
         i = if i > 1 { i - 2 } else { 0 }
     }
-    Nif.unpack(env, data)
+    // Erlang has a limit, too.
+    let term = Nif.unpack(env, data)
+    if Nif.is_integer(env, term) == 0 { fail Stop { code: -7 } }
+    term
 }
 

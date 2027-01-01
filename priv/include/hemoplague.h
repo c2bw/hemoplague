@@ -162,6 +162,8 @@ HP_UNUSED static void hp_wrong_at(const char *step, const char *expected)
         hp_expected = expected;
     memcpy(rest, hp_place, sizeof(rest));
     enif_snprintf(hp_place, sizeof(hp_place), "%s%s", step, rest);
+    if (strlen(step) + strlen(rest) >= sizeof(hp_place))
+        memcpy(hp_place + sizeof(hp_place) - 4, "...", 4);
 }
 
 /* The ArgumentError for an argument. `message` describes the whole of it. */

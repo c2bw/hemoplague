@@ -98,7 +98,7 @@ defmodule Hemoplague.Toolchain do
   @doc "Finds the compiler and checks that its version is a tested one."
   def blood do
     with {:ok, path} <- find_blood(),
-         {:ok, banner} <- version(path),
+         {:ok, banner} <- blood_version(path),
          {:ok, version} <- parse_blood_version(path, banner) do
       if version in @supported_blood or
            Application.get_env(:hemoplague, :allow_untested_blood, false) do
@@ -110,6 +110,13 @@ defmodule Hemoplague.Toolchain do
            "between releases. Install a supported version, or set " <>
            "`config :hemoplague, allow_untested_blood: true` to try anyway"}
       end
+    end
+  end
+
+  defp blood_version(path) do
+    with {:error, message} <- version(path) do
+      hint = if musl(), do: ". On Alpine Linux, Blood needs the packages gcompat and libgcc"
+      {:error, "#{message}#{hint}"}
     end
   end
 
@@ -208,41 +215,91 @@ defmodule Hemoplague.Toolchain do
     key = work |> shared() |> Path.expand() |> :erlang.md5() |> Base.encode16(case: :lower)
     store = Path.join(System.tmp_dir!(), "hemoplague-store-#{key}")
 
-    remove_abandoned(store)
-    store = own(store)
-    File.rm_rf!(store)
-    # Blood also refuses directories that others can write to.
-    File.mkdir!(store)
-    File.chmod!(store, 0o700)
-
-    try do
+    with_own(store, fn store ->
+      # Blood also refuses directories that others can write to.
+      File.mkdir!(store)
+      File.chmod!(store, 0o700)
       fun.(Map.put(toolchain, :store, store))
-    after
-      File.rm_rf(store)
-    end
+    end)
   end
 
   @doc "A name for the files that only this system process uses in place of `path`."
-  def own(path), do: shared(path) <> "~" <> System.pid()
+  def own(path), do: "#{shared(path)}~#{machine()}-#{System.pid()}"
 
   @doc "The opposite of `own/1`."
-  def shared(path), do: String.replace(path, ~r/~\d+\z/, "")
+  def shared(path), do: String.replace(path, ~r/~[0-9a-f]{8}-\d+\z/, "")
 
-  @doc "Removes what builds that were killed have left behind under names from `own/1`."
-  def remove_abandoned(path) do
-    directory = Path.dirname(path)
-    hour_ago = System.os_time(:second) - 3600
+  # Two containers can share a directory and have processes of the same number.
+  defp machine do
+    {:ok, host} = :inet.gethostname()
+    processes = with {:error, _} <- File.read_link("/proc/self/ns/pid"), do: nil
+    {host, processes} |> :erlang.term_to_binary() |> :erlang.md5() |> binary_part(0, 4) |> hex()
+  end
 
-    with {:ok, names} <- File.ls(directory) do
-      for name <- names,
-          found = Path.join(directory, name),
-          found != path and shared(found) == path,
-          {:ok, %{mtime: time}} <- [File.stat(found, time: :posix)],
-          time < hour_ago,
-          do: File.rm_rf(found)
+  defp hex(binary), do: Base.encode16(binary, case: :lower)
+
+  @doc """
+  Calls `fun` with a name from `own/1` and removes what is there afterwards.
+
+  Elixir kills the processes that compile other modules when one fails, so another process watches.
+  """
+  def with_own(path, fun) do
+    own = own(path)
+    remove_abandoned(path)
+    File.rm_rf!(own)
+    caller = self()
+
+    watcher =
+      spawn(fn ->
+        monitor = Process.monitor(caller)
+
+        receive do
+          {:DOWN, ^monitor, _, _, _} -> File.rm_rf(own)
+          {^caller, :done} -> :ok
+        end
+      end)
+
+    try do
+      fun.(own)
+    after
+      File.rm_rf(own)
+      send(watcher, {caller, :done})
     end
+  end
 
-    :ok
+  # Removes what builds that were killed have left beside `path`, also for other modules. Whether a
+  # process of another machine still runs is unknown, so its files stay for an hour.
+  defp remove_abandoned(path) do
+    directory = Path.dirname(path)
+    prefix = if Path.basename(path) =~ "hemoplague-store-", do: "hemoplague-store-", else: ""
+    here = machine()
+
+    for name <- names(directory),
+        String.starts_with?(name, prefix),
+        [_, machine, pid] <- [Regex.run(~r/~([0-9a-f]{8})-(\d+)\z/, name)],
+        found = Path.join(directory, name),
+        if(machine == here, do: not running?(pid), else: old?(found)),
+        do: File.rm_rf(found)
+  end
+
+  defp names(directory) do
+    case File.ls(directory) do
+      {:ok, names} -> names
+      {:error, _} -> []
+    end
+  end
+
+  defp old?(path) do
+    case File.stat(path, time: :posix) do
+      {:ok, %{mtime: time}} -> time < System.os_time(:second) - 3600
+      {:error, _} -> false
+    end
+  end
+
+  defp running?(pid) do
+    if File.dir?("/proc/self"),
+      do: File.exists?("/proc/#{pid}"),
+      else: match?({_, 0}, System.cmd("ps", ["-p", pid], stderr_to_stdout: true))
   end
 
   def run(path, args, opts \\ []) do
@@ -256,13 +313,15 @@ defmodule Hemoplague.Toolchain do
 
   defp version(path, args \\ []) do
     case run(path, args ++ ["--version"]) do
-      {output, 0} -> {:ok, output |> String.split("\n") |> hd() |> String.trim()}
-      {output, status} -> {:error, "#{path} --version failed with status #{status}: #{output}"}
+      {output, 0} ->
+        {:ok, output |> String.split("\n") |> hd() |> String.trim()}
+
+      {output, status} ->
+        {:error, "#{path} --version failed with status #{status}: #{String.trim(output)}"}
     end
   rescue
     error in ErlangError ->
-      hint = if musl(), do: ". Blood needs the packages gcompat and libgcc on Alpine Linux"
-      {:error, "#{path} could not be run: #{Exception.message(error)}#{hint}"}
+      {:error, "#{path} could not be run: #{Exception.message(error)}"}
   end
 
   defp presence(value) when value in [nil, ""], do: nil

@@ -42,7 +42,8 @@ defmodule Hemoplague.Builder do
       library
     else
       _ ->
-        library = in_work(build, &read_library!(build, toolchain, &1))
+        # The last build stays in its place, as this one has no generated code.
+        library = Toolchain.with_own(work(build), &read_library!(build, toolchain, &1))
         install!(:erlang.term_to_binary({key, library}), cache)
         library
     end
@@ -162,17 +163,16 @@ defmodule Hemoplague.Builder do
   # which then takes the place of the last one, for people to look at.
   defp in_work(build, fun) do
     work = work(build)
-    Toolchain.remove_abandoned(work)
-    own = Toolchain.own(work)
 
-    try do
-      fun.(own)
-    after
-      File.rm_rf(work)
-      # Fails if another build was faster.
-      File.rename(own, work)
-      File.rm_rf(own)
-    end
+    Toolchain.with_own(work, fn own ->
+      try do
+        fun.(own)
+      after
+        File.rm_rf(work)
+        # Fails if another build was faster.
+        File.rename(own, work)
+      end
+    end)
   end
 
   # The user's sources become a Blood package of their own, without the `ffi` permission. The

@@ -43,7 +43,7 @@ defmodule Hemoplague.Library do
             Enum.map(function.parameters, & &1.type) ++
               [function.result | function.fails] ++
               Enum.flat_map(function.needs, &message(&1, namespace, state)),
-          name <- names(type),
+          name <- names(type, namespace, state),
           do: resolve(name, namespace, state)
 
     with {:ok, state} <- load(names, state) do
@@ -163,14 +163,24 @@ defmodule Hemoplague.Library do
   end
 
   # Blood's names for a type, as in `Vec<Point>`: `Vec` is known and `Point` is not.
-  defp names({:name, name, arguments}) do
-    own = if builtin(name) || opaque(name), do: [], else: [name]
-    own ++ Enum.flat_map(arguments, &names/1)
+  defp names({:name, name, arguments}, namespace, state) do
+    own = if known(name, namespace, state), do: [], else: [name]
+    own ++ Enum.flat_map(arguments, &names(&1, namespace, state))
   end
 
-  defp names({:tuple, types}), do: Enum.flat_map(types, &names/1)
-  defp names({_, type}), do: names(type)
-  defp names(:closure), do: []
+  defp names({:tuple, types}, namespace, state),
+    do: Enum.flat_map(types, &names(&1, namespace, state))
+
+  defp names({_, type}, namespace, state), do: names(type, namespace, state)
+  defp names(:closure, _, _), do: []
+
+  # What a name of Blood itself stands for, or nil. The user may have a type of the same name.
+  defp known(name, namespace, state) do
+    item = state.items[resolve(name, namespace, state)]
+    # A function can have the name of a type, too.
+    own? = item != nil and item["sig"] =~ ~r/\A(\w+ )*(struct|enum|type) /
+    opaque(name) || if(own?, do: nil, else: builtin(name))
+  end
 
   defp builtin("std." <> name) when name in ["Vec", "Option", "Map", "Result"], do: name
   defp builtin(name) when name in ["Vec", "Option", "Map", "Result", "str"], do: name
@@ -220,7 +230,7 @@ defmodule Hemoplague.Library do
           mentioned =
             for {name, definition} <- definitions,
                 type <- Type.inner(definition),
-                inner <- names(type),
+                inner <- names(type, parent(name), state),
                 do: resolve(inner, parent(name), state)
 
           fetch(mentioned, %{state | items: items, types: Map.merge(state.types, definitions)})
@@ -372,12 +382,14 @@ defmodule Hemoplague.Library do
           ~r/\b[A-Za-z_][\w.]*\b(?!\s*:)/
           |> Regex.scan(text)
           |> Enum.all?(fn [inner] ->
-            builtin(inner) != nil or opaque(inner) != nil or
+            known(inner, parent(name), state) != nil or
               steady?(resolve(inner, parent(name), state), state, [name | seen])
           end)
       end)
   end
 
+  # Blood shows `r#` before keywords only inside of enums.
+  defp field("r#" <> name, type), do: field(name, type)
   defp field(name, type), do: %{name: name, atom: String.to_atom(name), type: type}
 
   defp atom(name),
@@ -394,7 +406,10 @@ defmodule Hemoplague.Library do
           %{definition | fields: fields.(definition.fields)}
 
         %{kind: :refined} ->
-          %{definition | base: mean.(definition.base)}
+          case mean.(definition.base) do
+            base when is_scalar(base) -> %{definition | base: base}
+            _ -> %{kind: :unsupported, reason: no_refinement(name)}
+          end
 
         %{kind: :enum} ->
           variants =
@@ -445,7 +460,7 @@ defmodule Hemoplague.Library do
   end
 
   defp meaning({:name, name, arguments}, ns, state) do
-    case {builtin(name) || opaque(name), Enum.map(arguments, &meaning(&1, ns, state))} do
+    case {known(name, ns, state), Enum.map(arguments, &meaning(&1, ns, state))} do
       {type, []} when type in [:integer, :pid, :term, :value, :iodata] -> type
       {"str", []} -> :string
       {"Vec", [:u8]} -> :binary
@@ -471,7 +486,9 @@ defmodule Hemoplague.Library do
   defp refined(name, base) when is_scalar(base), do: {:refined, name, base}
   # Blood 0.0.25 cannot check a refined `str` without a trap.
   defp refined(name, _),
-    do: throw({:unsupported, "uses `#{name}`, a refinement of a type that is not a number"})
+    do: throw({:unsupported, "uses #{no_refinement(name)}"})
+
+  defp no_refinement(name), do: "`#{name}`, a refinement of a type that is not a number"
 
   # Why a type cannot be an argument, or nil. `seen` are the names around it.
   defp no_argument(type, types, seen \\ []) do

@@ -16,6 +16,7 @@ defmodule Hemoplague.Codegen do
   #   -5  a resource is gone, because another call that read it at the same time trapped and
   #       readers can change it
   #   -6  the result is nested too deeply
+  #   -7  an integer in the result is too large
 
   alias Hemoplague.{Native, Type}
 
@@ -447,7 +448,7 @@ defmodule Hemoplague.Codegen do
     do:
       fields
       |> Enum.zip(value_names(fields))
-      |> Enum.map_join(", ", fn {f, v} -> "#{f.name}: #{v}" end)
+      |> Enum.map_join(", ", fn {f, v} -> "r##{f.name}: #{v}" end)
 
   defp returner(type, index, plan) do
     """
@@ -504,7 +505,7 @@ defmodule Hemoplague.Codegen do
     Enum.reduce(used, pattern, fn {name, type}, pattern ->
       if Type.resource?(type, plan.types),
         do: pattern,
-        else: String.replace(pattern, ~r/\b#{name}\b/, "_")
+        else: String.replace(pattern, ~r/\b#{name}\b(?!:)/, "_")
     end)
   end
 
@@ -713,7 +714,7 @@ defmodule Hemoplague.Codegen do
     fields
     |> Enum.with_index()
     |> Enum.map_join(", ", fn {field, i} ->
-      "#{field.name}: #{decode(field.type, "#{from}[#{i}]", step.({:field, field.atom}), plan)}"
+      "r##{field.name}: #{decode(field.type, "#{from}[#{i}]", step.({:field, field.atom}), plan)}"
     end)
   end
 
@@ -791,7 +792,7 @@ defmodule Hemoplague.Codegen do
         atom(plan, atom)
 
       %{fields: fields} = struct ->
-        values = Enum.map_join(fields, ", ", &encode(&1.type, "x.#{&1.name}", plan))
+        values = Enum.map_join(fields, ", ", &encode(&1.type, "x.r##{&1.name}", plan))
         "Nif.make_shape(env, #{plan.shapes[shape(struct)]}, [#{values}])"
     end
   end
@@ -823,7 +824,7 @@ defmodule Hemoplague.Codegen do
 
             pattern =
               Enum.map_join(Enum.zip(fields, names), ", ", fn {field, name} ->
-                "#{field.name}: #{name}"
+                "r##{field.name}: #{name}"
               end)
 
             values =
@@ -863,7 +864,7 @@ defmodule Hemoplague.Codegen do
         "Nif.make_binary(env, #{x})"
 
       :integer ->
-        "enc_integer(env, #{x})"
+        "enc_integer(env, #{x})?"
 
       :pid ->
         "beam.pid_raw(#{x})"
@@ -947,14 +948,19 @@ defmodule Hemoplague.Codegen do
 
     """
     @budget(max_steps: #{native.max_steps}) fn limited#{index}(#{parameters}) -> #{Type.blood(result)}#{needs}#{fails} {
-        #{plan.namespace}.#{native.function}(#{arguments(native, names)})#{try}
+        #{plan.namespace}.#{raw(native.function)}(#{arguments(native, names)})#{try}
     }
     """
   end
 
   # What the export calls.
-  defp target(%{max_steps: nil} = native, _, plan), do: "#{plan.namespace}.#{native.function}"
+  defp target(%{max_steps: nil} = native, _, plan),
+    do: "#{plan.namespace}.#{raw(native.function)}"
+
   defp target(_, index, _), do: "limited#{index}"
+
+  # A name that may be a keyword. Blood gives names without the `r#`, and accepts it for all.
+  defp raw(name), do: String.replace(name, ~r/[^.]+\z/, "r#\\0")
 
   defp service(:vm), do: "beam.Vm"
   defp service({:sender, service, _}), do: service
@@ -1536,6 +1542,8 @@ defmodule Hemoplague.Codegen do
       """
           case -1:
               #{not_finite(label)}
+          case -7:
+              #{raises("ArithmeticError", "\"#{label} returned an integer that is too large for Erlang\"")}
           case -3:
               return *outcome = HP_RAISE, result;
       #{if plan.values?, do: """

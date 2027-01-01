@@ -12,8 +12,12 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 - Hemoplague builds on Alpine Linux with the package `gcompat`.
 - `mix hemoplague.precompile` on a Mac builds for macOS 15 and later, also on a newer system.
 - Two builds of a project at once, which Mix 1.17 allows, no longer fail.
-- After a trap in a call that only read a resource, other calls can still read it. Before, it was lost. Resources that contain a type of `std.sync` or a function still are.
+- After a trap in a call that only read a resource, other calls can still read it. Before, it was lost. Resources with parts that readers can change still are, see the safety guide.
 - In development and tests, a native writes a warning to the log when it has held a normal scheduler for more than a millisecond in three calls. `config :hemoplague, warn_slow: false` turns this off.
+- An integer in a result that is too large for Erlang raises an `ArithmeticError`. Before, it became `nil`.
+- A module that defines a function with the name and arity of a native that Hemoplague found no longer compiles. Before, the native replaced the function silently.
+- Fields and functions may have names that are keywords of Blood, such as `match`. Types may be called `Map`, `Vec`, `Option` or `Result`.
+- A function with a refined string or an unusual default value no longer keeps the whole module from compiling.
 - The safety guide says how to enlarge the stack of dirty schedulers.
 
 ## 0.1.6 (2027-01-01)

@@ -92,7 +92,7 @@ Only the two exception modules are used at runtime.
 
 **Other results are copied.** We tried binaries that point into Blood's memory. They were slower up to 1 MB and only about 20% faster from 4 MB, which was not worth a second kind of memory to manage.
 
-**Calls report their time.** A call on a normal scheduler tells the VM how much of its time slice it used. Functions of plain numbers do not, as reading the clock would double their time.
+**Calls report their time.** A call on a normal scheduler tells the VM how much of its time slice it used. Functions of plain numbers do not, as reading the clock would double their time. Outside of production they still do, for the [warning](safety.md#schedulers) about slow natives, so measure small functions with `MIX_ENV=prod`.
 
 **Permissions are decided in the generated package.** If the source is a Blood package, its own manifest is used, with `beam` added to `deps` if the code uses it, as `blood pkg lock` would refuse a manifest that names it. It cannot widen anything, because the generated package depends on it with `caps: []` and without `allow_ffi`, and Blood checks that chain. Since 0.0.26 a package must list every package whose types it uses, so the generated one lists all that are in `package.lock`, also with `caps: []`.
 

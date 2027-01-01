@@ -430,7 +430,19 @@ static int hp_load(ErlNifEnv *env)
 static void hp_write_key(ErlNifEnv *env, ERL_NIF_TERM key, char *out, size_t size)
 {
     ErlNifBinary binary;
-    bool plain = enif_is_number(env, key) || enif_is_atom(env, key);
+    ErlNifSInt64 small;
+    ErlNifUInt64 large;
+    double real;
+    unsigned length;
+    bool plain;
+
+    if (enif_is_atom(env, key))
+        plain = enif_get_atom_length(env, key, &length, ERL_NIF_LATIN1) && length <= 40;
+    else
+        /* Printing an integer of any size could take seconds. */
+        plain = enif_get_int64(env, key, &small) || enif_get_uint64(env, key, &large) ||
+                enif_get_double(env, key, &real);
+
     enif_snprintf(out, size, "...");
     if (enif_is_binary(env, key) && enif_inspect_binary(env, key, &binary) && binary.size <= 40) {
         plain = true;
@@ -451,15 +463,19 @@ static void hp_write_key(ErlNifEnv *env, ERL_NIF_TERM key, char *out, size_t siz
 void hp_term_wrong_at(uint64_t env, uint32_t kind, uint64_t value, uint32_t expected)
 {
     char step[80], key[64];
+    if (kind == 2) {
+        /* A name can be longer than the rest. */
+        char field[300];
+        enif_snprintf(field, sizeof(field), ".%s", hp_atom_names[value]);
+        hp_wrong_at(field, hp_descriptions[expected]);
+        return;
+    }
     switch (kind) {
     case 0:
         enif_snprintf(step, sizeof(step), "[%lu]", (unsigned long)value);
         break;
     case 1:
         enif_snprintf(step, sizeof(step), ".elem(%lu)", (unsigned long)value);
-        break;
-    case 2:
-        enif_snprintf(step, sizeof(step), ".%s", hp_atom_names[value]);
         break;
     default:
         hp_write_key(HP_ENV, value, key, sizeof(key));

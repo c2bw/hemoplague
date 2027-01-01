@@ -1,0 +1,38 @@
+/// Valid Blood that few people write.
+namespace odd
+
+// Types with the names of common ones.
+pub struct Map { x: i64, y: i64 }
+pub enum Option { Some, Other(i64) }
+pub fn swap(m: Map) -> Map { Map { x: m.y, y: m.x } }
+pub fn flip(o: Option) -> Option { match o { .Some => .Other(1), .Other(_) => .Some } }
+pub fn count(m: std.Map<str, i64>) -> u64 { m.len() }
+
+// Names that are keywords.
+pub struct Words { r#match: i64, r#fn: str, r#if: std.Option<i64> }
+pub enum Kind { Plain, Named { r#match: i64, r#let: str } }
+pub fn words(w: Words) -> Words { w.clone() }
+pub fn kind(k: Kind) -> Kind { k.clone() }
+pub fn r#match(r#in: i64) -> i64 { r#in + 1 }
+pub fn r#while(s: str) -> str { s.clone() }
+
+// Default values.
+pub fn generic_default(x: std.Map<str, i64> = std.Map.new<str, i64>(), y: i64 = 3) -> i64 { y + x.len().to_i64() }
+pub fn raw_default(x: str = r#"a", (b"#, y: i64 = 3) -> i64 { y + x.len().to_i64() }
+
+// Refused, and the others still work.
+pub type Name = str where self.len() > 0
+pub fn greet(x: Name) -> u64 { 1 }
+
+// Readers can change it, behind the name of a common type.
+pub struct Result { hits: std.sync.Atomic<u64>, rows: Vec<u64> }
+pub struct World { priv map: Result }
+pub fn world() -> World { World { map: Result { hits: std.sync.Atomic.new<u64>(0), rows: [1] } } }
+pub fn hit(w: World, at: u64) -> u64 {
+    let _ = w.map.hits.fetch_add(1, std.sync.Ordering.SeqCst)
+    w.map.rows[at]
+}
+
+pub fn power(bits: u64) -> std.bigint.BigInt { std.bigint.BigInt.from_i64(1).shl(bits) }
+pub fn maybe_power(bits: u64) -> std.Option<std.bigint.BigInt> { .Some(power(bits)) }
+pub fn by_name(m: std.Map<str, std.Map<str, std.Map<str, std.Map<str, Vec<u64>>>>>) -> u64 { m.len() }

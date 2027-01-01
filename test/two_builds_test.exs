@@ -25,19 +25,66 @@ defmodule Hemoplague.TwoBuildsTest do
       end
 
     for {output, status} <- Task.await_many(builds, 170_000), do: assert(status == 0, output)
-    # Left by a build that was killed long ago, and by one that may still run.
     directory = Path.join(app, "_build/dev/lib/consumer/hemoplague")
-    for pid <- [1, 2], do: File.mkdir_p!(Path.join(directory, "Consumer~#{pid}/native"))
-    File.touch!(Path.join(directory, "Consumer~1"), System.os_time(:second) - 7200)
-    Consumer.write!(app, "native/more.blood", "namespace math\n\npub fn one() -> i64 { 1 }\n")
-    assert {_, 0} = Consumer.mix(app, ["compile"])
-    refute File.exists?(Path.join(directory, "Consumer~1"))
-    File.rm_rf!(Path.join(directory, "Consumer~2"))
 
     assert {"3", _, 0} = Consumer.run(app, "IO.puts(Consumer.add(1, 2))")
 
     # The last one is kept, to look at, and nothing else.
     assert Enum.sort(File.ls!(directory)) == ["Consumer", "Consumer.library"]
     assert File.regular?(Path.join(directory, "Consumer/nif.c"))
+  end
+
+  test "builds that were killed leave nothing behind for long", %{tmp_dir: tmp_dir} do
+    app = Consumer.create!(Path.join(tmp_dir, "app"))
+    # Blood refuses a store inside a checkout.
+    tmp = Path.join(System.tmp_dir!(), "hemoplague-test-#{System.pid()}")
+    File.mkdir_p!(tmp)
+    on_exit(fn -> File.rm_rf!(tmp) end)
+    env = [{"TMPDIR", tmp}]
+    # Elixir stops all other modules when one fails.
+    Consumer.write!(
+      app,
+      "lib/bad.ex",
+      "defmodule Bad do\n  Process.sleep(800)\n  raise \"bad\"\nend"
+    )
+
+    assert {_, 0} = Consumer.mix(app, ["deps.compile"])
+
+    for _ <- 1..3 do
+      assert {output, 1} = Consumer.mix(app, ["compile"], env)
+      assert output =~ "** (RuntimeError) bad"
+      # Nothing of this module is there for the next one.
+      refute File.exists?(Path.join(app, "_build/dev/lib/consumer/ebin/Elixir.Consumer.beam"))
+    end
+
+    assert length(stores(tmp)) <= 1
+
+    File.rm!(Path.join(app, "lib/bad.ex"))
+    directory = Path.join(app, "_build/dev/lib/consumer/hemoplague")
+    # By a process of another container, which may still run, and one that cannot.
+    for name <- ["Consumer~00000000-1", "Gone~00000000-2"],
+        do: File.mkdir_p!(Path.join(directory, name))
+
+    File.touch!(Path.join(directory, "Gone~00000000-2"), System.os_time(:second) - 7200)
+    assert {_, 0} = Consumer.mix(app, ["compile"], env)
+    assert stores(tmp) == []
+
+    assert Enum.sort(File.ls!(directory)) ==
+             ["Consumer", "Consumer.library", "Consumer~00000000-1"]
+  end
+
+  # Mix has its locks there, too.
+  defp stores(tmp), do: Enum.filter(File.ls!(tmp), &(&1 =~ "hemoplague-store-"))
+
+  test "the last build stays to look at after a change that was undone", %{tmp_dir: tmp_dir} do
+    app = Consumer.create!(tmp_dir)
+    source = File.read!(Path.join(app, "native/math.blood"))
+    assert {_, 0} = Consumer.mix(app, ["compile"])
+    Consumer.write!(app, "native/math.blood", String.replace(source, "add", "plus"))
+    assert {_, 1} = Consumer.mix(app, ["compile"])
+    Consumer.write!(app, "native/math.blood", source)
+    assert {_, 0} = Consumer.mix(app, ["compile"])
+    work = Path.join(app, "_build/dev/lib/consumer/hemoplague/Consumer")
+    for file <- ["nif.c", "nif.so"], do: assert(File.regular?(Path.join(work, file)))
   end
 end

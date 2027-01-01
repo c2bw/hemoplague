@@ -23,7 +23,7 @@ A trap is for bugs. Use `fails` for errors that you expect: it cleans up, costs 
 - **Resources that the call could change are lost**, as they may be half changed. If a parameter with `mut` or `move` is a resource, or if resources are inside a list or another type, all resources of the call are gone. Later calls with them raise `ArgumentError`. The memory that they held leaks.
 - **Resources that the call only read can still be read**, by any number of calls. Calls that want to change or consume them, or that get them inside a list or another type, raise `ArgumentError`, because the call that trapped never gives its share back. For the same reason the memory leaks once the last reference is gone. Build a new resource when you can. Calls that were reading at the same time finish normally.
 
-  This needs a value that readers cannot change. A resource that contains a type of `std.sync` or a function, at any depth, is lost after every trap.
+  This needs a value that readers cannot change. Hemoplague knows that of numbers, `bool`, `char`, `str`, `Vec`, `Option`, `Map`, `Result`, `BigInt`, the types of `beam`, and your own structs and enums of these. A resource that contains anything else, at any depth, is lost after every trap: types of `std.sync`, functions, generic structs, and other types of the standard library such as `std.Set`.
 
 ## What is not recovered
 

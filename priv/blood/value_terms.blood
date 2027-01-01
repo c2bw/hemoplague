@@ -79,7 +79,7 @@ fn value_to(env: u64, x: view beam.Value, depth: u64) -> u64 needs { Nif } fails
             term
         }
         .Int(n) => Nif.make_i64(env, n),
-        .BigInt(n) => enc_integer(env, n),
+        .BigInt(n) => enc_integer(env, n)?,
         .Float(f) => enc_f64(env, f)?,
         .Text(text) => Nif.make_binary(env, text),
         .Bytes(data) => Nif.make_binary(env, data),

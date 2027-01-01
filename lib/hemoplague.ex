@@ -65,7 +65,8 @@ defmodule Hemoplague do
       `clang` or `gcc` on the `PATH`.
       It can have arguments, such as `"clang --target=aarch64-linux-gnu"`.
     * `:target` - the system to build for, if it is not this one: `x86_64-linux-gnu`,
-      `x86_64-linux-musl`, `aarch64-linux-gnu` or `aarch64-linux-musl`. It needs `:cc`. The
+      `x86_64-linux-musl`, `aarch64-linux-gnu` or `aarch64-linux-musl`. It needs `:cc`, except
+      for the system that it runs on. The
       environment variable `HEMOPLAGUE_TARGET` does the same.
     * `:cpu` - the processor to build for, such as `"generic"`, `"native"` or `"x86-64-v3"`. By
       default, that of the environment variable `BLOOD_CPU`, then what Blood chooses, which on
@@ -119,7 +120,9 @@ defmodule Hemoplague do
       `{:dirty_cpu, above: size}` uses a dirty scheduler only for large calls, which saves small
       ones a few microseconds. The size of a call is that of its arguments added up: the bytes of a
       binary, and the number of elements of a list or map. Binaries directly in a list count with
-      their bytes, too. Anything deeper does not count.
+      their bytes, too. Anything deeper does not count. A binary that does not start at a whole
+      byte, as after matching `<<_::1, rest::bits>>`, is copied to measure it, so use `:dirty_cpu`
+      if you pass large ones.
     * `:max_steps` - the number of steps after which a call traps with the kind
       `:step_budget_exceeded`, for code that could run for ever or recurse too deeply. A step is
       a small operation, and a round of a short loop takes some 10 to 30, so leave ample room and
@@ -231,6 +234,17 @@ defmodule Hemoplague do
     declared = env.module |> Module.get_attribute(:hemoplague_natives) |> Enum.reverse()
     discover? = if options.discover == nil, do: declared == [], else: options.discover
     found = if discover?, do: discover!(library, declared, options.schedule, env), else: []
+
+    # A NIF replaces all clauses of a function with its name and arity.
+    for native <- found, Module.defines?(env.module, {native.name, Native.arity(native)}) do
+      fail!(
+        env,
+        "#{inspect(env.module)} defines #{native.name}/#{Native.arity(native)}, and so does " <>
+          "#{library.namespace}.#{native.function}. Rename yours, or give the native another " <>
+          "name with `discover: true` and `native :other_name, function: \"#{native.function}\"`"
+      )
+    end
+
     natives = declared ++ found
     if natives == [], do: fail!(env, "#{inspect(env.module)} declares no native")
     check_duplicates!(natives)
