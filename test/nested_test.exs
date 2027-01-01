@@ -79,7 +79,9 @@ defmodule Hemoplague.NestedTest do
     [a, b] = items = Nested.items(2)
 
     for bad <- [[a, :x], [a | b], :x, [make_ref()]] do
-      assert_raise ArgumentError, ~r/argument 1 of .*eat\/1 must be/, fn -> Nested.eat(bad) end
+      assert_raise ArgumentError, ~r/argument 1 of .*eat\/1 (at \[\d\] )?must be/, fn ->
+        Nested.eat(bad)
+      end
     end
 
     assert_raise ArgumentError, ~r/argument 2/, fn -> Nested.at(items, -1) end

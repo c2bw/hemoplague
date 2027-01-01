@@ -149,6 +149,38 @@ HP_UNUSED static ERL_NIF_TERM hp_error(ErlNifEnv *env, const char *module, const
     return hp_exception(env, module, keys, values, 3);
 }
 
+/* Where in an argument a wrong term is, such as `.points[3].x`, and what it must be instead. Empty if
+ * it is the argument itself. Written from the inside to the outside, only after a term was refused. */
+static _Thread_local char hp_place[160];
+static _Thread_local const char *hp_expected;
+
+/* `step` is how to get from a term to the one inside that `hp_place` starts from. */
+HP_UNUSED static void hp_wrong_at(const char *step, const char *expected)
+{
+    char rest[sizeof(hp_place)];
+    if (hp_place[0] == '\0')
+        hp_expected = expected;
+    memcpy(rest, hp_place, sizeof(rest));
+    enif_snprintf(hp_place, sizeof(hp_place), "%s%s", step, rest);
+}
+
+/* The ArgumentError for an argument. `message` describes the whole of it. */
+HP_UNUSED static ERL_NIF_TERM hp_argument_error(ErlNifEnv *env, int position, const char *function,
+                                                const char *message)
+{
+    if (hp_place[0] == '\0')
+        return hp_error(env, "Elixir.ArgumentError", message);
+
+    size_t size = sizeof(hp_place) + strlen(function) + strlen(hp_expected) + 64;
+    char *text = enif_alloc(size);
+    enif_snprintf(text, size, "argument %d of %s at %s must be %s", position, function, hp_place,
+                  hp_expected);
+    hp_place[0] = '\0';
+    ERL_NIF_TERM error = hp_error(env, "Elixir.ArgumentError", text);
+    enif_free(text);
+    return error;
+}
+
 /* The names behind Blood's trap codes, from std/rt/mem.blood. */
 static const char *hp_trap_kind(int32_t code)
 {
@@ -167,6 +199,7 @@ static const char *hp_trap_kind(int32_t code)
 HP_UNUSED static ERL_NIF_TERM hp_trap_error(ErlNifEnv *env, const char *function, int32_t code)
 {
     ERL_NIF_TERM keys[6], values[6];
+    hp_place[0] = '\0';
     keys[2] = enif_make_atom(env, "function");
     values[2] = hp_binary(env, function);
     keys[3] = enif_make_atom(env, "kind");

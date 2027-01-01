@@ -413,6 +413,53 @@ static int hp_load(ErlNifEnv *env)
     return hp_job_type == NULL ? -1 : 0;
 }
 
+/* ---- Where a wrong term is, see hp_place ---- */
+
+/* A short key as in Elixir, or `...`. All of it is ASCII. */
+static void hp_write_key(ErlNifEnv *env, ERL_NIF_TERM key, char *out, size_t size)
+{
+    ErlNifBinary binary;
+    bool plain = enif_is_number(env, key) || enif_is_atom(env, key);
+    enif_snprintf(out, size, "...");
+    if (enif_is_binary(env, key) && enif_inspect_binary(env, key, &binary) && binary.size <= 40) {
+        plain = true;
+        for (size_t i = 0; i < binary.size; i++)
+            plain = plain && binary.data[i] >= ' ' && binary.data[i] <= '~' &&
+                    binary.data[i] != '"' && binary.data[i] != '\\';
+        if (plain)
+            enif_snprintf(out, size, "\"%.*s\"", (int)binary.size, (const char *)binary.data);
+    } else if (plain) {
+        enif_snprintf(out, size, "%T", key);
+    }
+    for (size_t i = 0; out[i] != '\0'; i++)
+        if (out[i] < ' ' || out[i] > '~')
+            out[i] = '?';
+}
+
+/* `value` is a position, for a field that of its name among the atoms, or the key of a map. */
+void hp_term_wrong_at(uint64_t env, uint32_t kind, uint64_t value, uint32_t expected)
+{
+    char step[80], key[64];
+    switch (kind) {
+    case 0:
+        enif_snprintf(step, sizeof(step), "[%lu]", (unsigned long)value);
+        break;
+    case 1:
+        enif_snprintf(step, sizeof(step), ".elem(%lu)", (unsigned long)value);
+        break;
+    case 2:
+        enif_snprintf(step, sizeof(step), ".%s", hp_atom_names[value]);
+        break;
+    default:
+        hp_write_key(HP_ENV, value, key, sizeof(key));
+        enif_snprintf(step, sizeof(step), kind == 3 ? "[%s]" : ".key(%s)", key);
+    }
+    hp_wrong_at(step, hp_descriptions[expected]);
+}
+
+/* After a variant without a tag was tried, and another may fit. */
+void hp_term_right(void) { hp_place[0] = '\0'; }
+
 /* ---- Terms. A function that returns int32_t gives 0 if the term does not fit. ---- */
 
 uint64_t hp_term_atom(uint32_t index) { return hp_atoms[index]; }

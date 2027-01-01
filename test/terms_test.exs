@@ -69,29 +69,29 @@ defmodule Hemoplague.TermsTest do
   end
 
   test "terms that do not fit are refused, with the reason" do
-    for {function, value, message} <- [
+    for wrong <- [
           {:bytes, :a, "a binary"},
           {:bytes, <<1::3>>, "a binary"},
           {:string, <<255>>, "a string of valid UTF-8"},
           {:string, ~c"a", "a string of valid UTF-8"},
-          {:ints, [1, 9_223_372_036_854_775_808], "a list, each element an integer from -9"},
+          {:ints, [1, 9_223_372_036_854_775_808], "[1]", "an integer from -9"},
           {:ints, [1 | 2], "a list"},
-          {:ints, [1.0], "a list"},
+          {:ints, [1.0], "[0]", "an integer"},
           {:ints, :a, "a list"},
-          {:small_ints, [128], "a list, each element an integer from -128 to 127 (i8)"},
-          {:singles, [1.0e300], "a list, each element a float within the range of f32"},
-          {:bools, [nil], "a list, each element a boolean"},
+          {:small_ints, [128], "[0]", "an integer from -128 to 127 (i8)"},
+          {:singles, [1.0e300], "[0]", "a float within the range of f32"},
+          {:bools, [nil], "[0]", "a boolean"},
           {:option, false, "nil or an integer"},
           {:tuple, {1, {"a", true}}, "a tuple {an integer from 0 to 255 (u8), a tuple {"},
           {:map, [{"a", [1]}], "a map, each key a string of valid UTF-8 and each value a list"},
-          {:map, %{a: [1]}, "a map"},
+          {:map, %{a: [1]}, ".key(a)", "a string of valid UTF-8"},
           # Both keys are the same f32.
           {:single_keys, %{0.1 => true, 0.10000000001 => false}, "a map"},
           {:person, %{name: "a", age: 1, tags: [], home: nil}, "a %Hemoplague.Test.Person{}"},
-          {:person, %Person{name: nil}, "a %Hemoplague.Test.Person{}"},
+          {:person, %Person{name: nil}, ".name", "a string of valid UTF-8"},
           {:point, %{x: 1.0}, "a map with exactly the keys :x, :y (geo.Point)"},
           {:point, Map.put(@point, :z, 1.0), "a map with exactly the keys"},
-          {:point, %{@point | x: 1}, "a map with exactly the keys"},
+          {:point, %{@point | x: 1}, ".x", "a float"},
           {:point, %{"x" => 1.0, "y" => 1.0}, "a map with exactly the keys"},
           {:marker, %{}, ":marker"},
           {:shape, :circle, "one of :empty, {:circle, _, _}, {:polygon, %{}}, {:tagged, _}"},
@@ -99,12 +99,18 @@ defmodule Hemoplague.TermsTest do
           {:shape, {:polygon, %{points: []}}, "one of"},
           {:color, :DarkBlue, "one of :red, :dark_blue (terms.Color)"},
           {:percent, 101, "an integer from 0 to 255 (u8) with self <= 100"},
-          {:percents, [1, 101], "a list, each element an integer"}
+          {:percents, [1, 101], "[1]", "an integer from 0 to 255 (u8) with self <= 100"}
         ] do
+      {function, value, place, message} =
+        case wrong do
+          {function, value, place, message} -> {function, value, " at " <> place, message}
+          {function, value, message} -> {function, value, "", message}
+        end
+
       error = assert_raise ArgumentError, fn -> apply(Terms, function, [value]) end
 
       assert error.message =~
-               "argument 1 of Hemoplague.Test.Terms.#{function}/1 must be #{message}"
+               "argument 1 of Hemoplague.Test.Terms.#{function}/1#{place} must be #{message}"
     end
   end
 

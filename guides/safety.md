@@ -6,7 +6,7 @@ A NIF runs inside the VM. If it crashes, every process on that node is gone. Thi
 
 | Event | Result |
 | --- | --- |
-| Wrong type or value of an argument | `ArgumentError`, before Blood runs |
+| Wrong type or value of an argument | `ArgumentError` with the place, such as `at .points[3].x`, before your code runs |
 | Integer overflow, division by zero, index out of bounds, failed `assert`, `requires` or `ensures` | `Hemoplague.TrapError` |
 | An allocation that the system refuses | `Hemoplague.TrapError` with the kind `:arena_out_of_memory` |
 | NaN or infinity as a result | `ArithmeticError` |
