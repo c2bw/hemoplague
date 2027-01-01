@@ -596,6 +596,15 @@ uint64_t hp_term_binary_view(uint64_t env, uint64_t term)
     return (uint64_t)(uintptr_t)&view;
 }
 
+/* The same for bytes that are known to be UTF-8, which Blood then reads as a `view str`. */
+uint64_t hp_term_str_slot(const uint8_t *data, size_t size)
+{
+    static _Thread_local struct { const uint8_t *data; size_t size; } view;
+    view.data = data;
+    view.size = size;
+    return (uint64_t)(uintptr_t)&view;
+}
+
 uint64_t hp_term_make_list(uint64_t env, const uint64_t *items, size_t count)
 {
     ERL_NIF_TERM list = enif_make_list(HP_ENV, 0);
@@ -603,6 +612,38 @@ uint64_t hp_term_make_list(uint64_t env, const uint64_t *items, size_t count)
         list = enif_make_list_cell(HP_ENV, items[count], list);
     return list;
 }
+
+/* 0 if an element has no term, which only NaN and infinity have not. */
+#define HP_TERM_NUMBERS(name, type, make, valid)                                         \
+    uint64_t hp_term_make_list_##name(uint64_t env, const type *items, size_t count)     \
+    {                                                                                    \
+        ERL_NIF_TERM list = enif_make_list(HP_ENV, 0);                                   \
+        while (count-- > 0) {                                                            \
+            if (!(valid))                                                                \
+                return 0;                                                                \
+            list = enif_make_list_cell(HP_ENV, make(HP_ENV, items[count]), list);        \
+        }                                                                                \
+        return list;                                                                     \
+    }                                                                                    \
+    /* The position of the first element that does not fit, or -1. */                     \
+    int64_t hp_term_get_list_##name(uint64_t env, uint64_t term, type *out, size_t count) \
+    {                                                                                    \
+        ERL_NIF_TERM head, tail = term;                                                  \
+        for (size_t i = 0; i < count && enif_get_list_cell(HP_ENV, tail, &head, &tail); i++) \
+            if (!hp_get_##name(HP_ENV, head, &out[i]))                                   \
+                return (int64_t)i;                                                       \
+        return -1;                                                                       \
+    }
+
+HP_TERM_NUMBERS(i8, int8_t, enif_make_int64, true)
+HP_TERM_NUMBERS(i16, int16_t, enif_make_int64, true)
+HP_TERM_NUMBERS(i32, int32_t, enif_make_int64, true)
+HP_TERM_NUMBERS(i64, int64_t, enif_make_int64, true)
+HP_TERM_NUMBERS(u16, uint16_t, enif_make_uint64, true)
+HP_TERM_NUMBERS(u32, uint32_t, enif_make_uint64, true)
+HP_TERM_NUMBERS(u64, uint64_t, enif_make_uint64, true)
+HP_TERM_NUMBERS(f32, float, enif_make_double, isfinite(items[count]))
+HP_TERM_NUMBERS(f64, double, enif_make_double, isfinite(items[count]))
 
 int32_t hp_term_get_tuple(uint64_t env, uint64_t term, uint64_t *out, size_t count)
 {

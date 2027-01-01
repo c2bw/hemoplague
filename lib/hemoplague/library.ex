@@ -94,7 +94,13 @@ defmodule Hemoplague.Library do
         end
 
         # Slices of numbers and `[[u8]]` need no memory from Blood.
-        type = if Type.direct?(type) or type == @binaries, do: type, else: owned
+        type =
+          cond do
+            Type.direct?(type) or type == @binaries -> type
+            owned == :string and parameter.mode == :read -> :string_view
+            true -> owned
+          end
+
         %{name: parameter.name, mode: parameter.mode, type: type}
       end
 

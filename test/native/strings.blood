@@ -1,0 +1,37 @@
+/// Strings and lists that cross without detours.
+namespace strings
+
+pub struct Point { x: i32, y: f64 }
+
+pub fn same(text: str) -> view str { text }
+pub fn size(text: str) -> u64 { text.len() }
+pub fn words(text: str) -> Vec<view str> { std.text.split_views(text, " ") }
+pub fn order(a: str, b: str, data: [u8], c: str) -> (view str, view str, u64, view str) { (c, a, data.len(), b) }
+pub fn keep(move text: str) -> str { text }
+pub fn yes(x: bool) -> bool { x }
+pub fn not_all(xs: Vec<bool>) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for x in xs { out.push(!x) }
+    out
+}
+
+pub fn i8s(move xs: Vec<i8>) -> Vec<i8> { xs }
+pub fn i16s(move xs: Vec<i16>) -> Vec<i16> { xs }
+pub fn i32s(move xs: Vec<i32>) -> Vec<i32> { xs }
+pub fn i64s(move xs: Vec<i64>) -> Vec<i64> { xs }
+pub fn u16s(move xs: Vec<u16>) -> Vec<u16> { xs }
+pub fn u32s(move xs: Vec<u32>) -> Vec<u32> { xs }
+pub fn u64s(move xs: Vec<u64>) -> Vec<u64> { xs }
+pub fn f32s(move xs: Vec<f32>) -> Vec<f32> { xs }
+pub fn f64s(move xs: Vec<f64>) -> Vec<f64> { xs }
+pub fn rows(move xs: Vec<Vec<f64>>) -> Vec<Vec<f64>> { xs }
+pub fn halves(xs: [f64], by: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for x in xs { out.push(x / by) }
+    out
+}
+pub fn points(n: i32) -> Vec<Point> {
+    let out: Vec<Point> = []
+    for i in 0..n { out.push(Point { x: i, y: 0.5 }) }
+    out
+}

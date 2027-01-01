@@ -311,10 +311,14 @@ HP_GET_NUMBERS(u64, uint64_t)
 HP_GET_NUMBERS(f32, float)
 HP_GET_NUMBERS(f64, double)
 
+/* Set when the library loads. */
+static ERL_NIF_TERM hp_true, hp_false;
+
 HP_UNUSED static bool hp_get_bool(ErlNifEnv *env, ERL_NIF_TERM term, bool *out)
 {
-    *out = enif_is_identical(term, enif_make_atom(env, "true"));
-    return *out || enif_is_identical(term, enif_make_atom(env, "false"));
+    (void)env;
+    *out = term == hp_true;
+    return *out || term == hp_false;
 }
 
 /* Borrows the bytes: they stay valid and unchanged until the NIF returns. */
