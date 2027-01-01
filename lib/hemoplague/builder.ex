@@ -168,9 +168,7 @@ defmodule Hemoplague.Builder do
       try do
         fun.(own)
       after
-        File.rm_rf(work)
-        # Fails if another build was faster.
-        File.rename(own, work)
+        Toolchain.replace(own, work)
       end
     end)
   end

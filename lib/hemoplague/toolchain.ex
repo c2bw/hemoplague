@@ -307,6 +307,15 @@ defmodule Hemoplague.Toolchain do
     end
   end
 
+  @doc "Moves the directory `from` to `to`, unless others do the same and one of them was faster."
+  def replace(from, to) do
+    # Deleting it in its place could take files of the next one, too.
+    old = own("#{shared(from)}.old")
+    File.rename(to, old)
+    File.rename(from, to)
+    File.rm_rf(old)
+  end
+
   # Removes what builds that were killed have left beside `path`, also for other modules. Whether a
   # process of another machine still runs is unknown, so its files stay for an hour.
   defp remove_abandoned(path) do
