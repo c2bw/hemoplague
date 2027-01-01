@@ -49,6 +49,7 @@ A native can only compute a result from its arguments and change the resources a
 ## Memory
 
 - A `[u8]` argument is borrowed for one call, and so are the binaries of a `[[u8]]`. No pointer to them is kept, and the Blood compiler refuses a resource that contains such a view.
+- A result can be a part of a `[u8]` argument without a copy. It then keeps the whole binary in memory, as a part from `binary_part/3` does, see [types](types.md#parts-of-an-argument).
 - All other arguments and results are copied, see [types](types.md#what-is-copied).
 - A resource is freed by the process whose garbage collection finds the last reference gone, on its scheduler. Freeing a large structure takes time. A small reference can hold much memory that the garbage collector does not see, so consume large resources with `move` when you are done.
 - Each scheduler thread keeps a block of scratch memory for later calls into the same library, and frees it when the thread exits.

@@ -1,0 +1,55 @@
+/// Results that are parts of an argument.
+namespace slices
+
+pub struct Halves { left: [u8], right: [u8] }
+pub enum Token { Word([u8]), Pair { key: [u8], value: [u8] }, End }
+pub struct TooFar {}
+pub struct Store { priv bytes: Vec<u8> }
+pub service Parts { fn send(to: beam.Pid, message: [u8]) -> bool }
+
+pub fn part(data: [u8], from: u64, to: u64) -> [u8] { data[from..to] }
+pub fn second(a: [u8], b: [u8], from: u64) -> [u8] {
+    if a.len() > b.len() { return a[from..a.len()] }
+    b[from..b.len()]
+}
+pub fn lines(data: [u8]) -> Vec<[u8]> {
+    let out: Vec<[u8]> = []
+    let start: u64 = 0
+    for i in 0..data.len() {
+        if data[i] == 10 { out.push(move data[start..i]); start = i + 1 }
+    }
+    out.push(move data[start..data.len()])
+    out
+}
+pub fn halves(data: [u8]) -> Halves {
+    let middle = data.len() / 2
+    Halves { left: data[0..middle], right: data[middle..data.len()] }
+}
+pub fn split(data: [u8], at: u64) -> ([u8], [u8]) { (data[0..at], data[at..data.len()]) }
+pub fn rest(data: [u8]) -> Option<[u8]> {
+    if data.len() == 0 { return .None }
+    return .Some(data[1..data.len()])
+}
+pub fn token(data: [u8], at: u64) -> Token {
+    if data.len() == 0 { return Token.End }
+    if at == 0 { return Token.Word(data[0..data.len()]) }
+    Token.Pair { key: data[0..at], value: data[at..data.len()] }
+}
+pub fn checked(data: [u8], from: u64) -> [u8] fails { TooFar } {
+    if from > data.len() { fail TooFar {} }
+    data[from..data.len()]
+}
+
+/// Equal bytes that are somewhere else.
+pub fn copied(data: [u8]) -> Vec<u8> { data.to_vec() }
+
+pub fn store(data: [u8]) -> Store { Store { bytes: data.to_vec() } }
+pub fn stored(store: Store, data: [u8]) -> [u8] {
+    if data.len() > 0 { return data }
+    store.bytes[0..store.bytes.len()]
+}
+
+pub fn send(to: beam.Pid, data: [u8]) -> [u8] needs { Parts } {
+    let _ = Parts.send(to, data[1..data.len()])
+    data[1..data.len()]
+}

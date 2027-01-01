@@ -451,9 +451,46 @@ void hp_term_copy_binary(uint64_t env, uint64_t term, uint8_t *out, size_t size)
         memcpy(out, binary.data, size);
 }
 
+/* The `[u8]` arguments of the call on this thread, which its result may have parts of. They are
+ * terms of `env`, so a message, which has an environment of its own, cannot refer to them. */
+typedef struct {
+    ErlNifBinary binary;
+    ERL_NIF_TERM term;
+} hp_source;
+
+static _Thread_local struct {
+    ErlNifEnv *env;
+    const hp_source *sources;
+    size_t count;
+} hp_borrowed;
+
+/* A part up to this size is copied. That takes no more memory than a reference to it, and does not
+ * keep the whole argument alive. */
+#define HP_SMALL_PART 64
+
+/* Bytes that lie inside of an argument become a part of it, as with binary_part/3. */
+static bool hp_find_part(ErlNifEnv *env, const uint8_t *data, size_t size, ERL_NIF_TERM *out)
+{
+    if (size <= HP_SMALL_PART || env != hp_borrowed.env)
+        return false;
+    for (size_t i = 0; i < hp_borrowed.count; i++) {
+        const hp_source *source = &hp_borrowed.sources[i];
+        uintptr_t start = (uintptr_t)source->binary.data;
+        uintptr_t at = (uintptr_t)data;
+        if (at < start || at - start > source->binary.size ||
+            size > source->binary.size - (at - start))
+            continue;
+        *out = enif_make_sub_binary(env, source->term, at - start, size);
+        return true;
+    }
+    return false;
+}
+
 uint64_t hp_term_make_binary(uint64_t env, const uint8_t *data, size_t size)
 {
     ERL_NIF_TERM term;
+    if (hp_find_part(HP_ENV, data, size, &term))
+        return term;
     unsigned char *out = enif_make_new_binary(HP_ENV, size, &term);
     if (size > 0)
         memcpy(out, data, size);

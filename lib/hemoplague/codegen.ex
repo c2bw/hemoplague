@@ -1293,6 +1293,23 @@ defmodule Hemoplague.Codegen do
             int32_t status = hp_f#{index}(#{Enum.join(["(uint64_t)(uintptr_t)env"] ++ values ++ ["&result"], ", ")});
         """
 
+    # A result can have parts of these without a copy, see hp_find_part.
+    sources =
+      for {{%{type: :binary_view}, name}, position} <- arguments,
+          not direct?,
+          do: "{#{name}, argv[#{position}]}"
+
+    {borrow, unborrow} =
+      if sources == [],
+        do: {"", ""},
+        else:
+          {"""
+               const hp_source sources[] = {#{Enum.join(sources, ", ")}};
+               hp_borrowed.env = env;
+               hp_borrowed.sources = sources;
+               hp_borrowed.count = #{length(sources)};
+           """, "    hp_borrowed.count = 0;\n"}
+
     # A trap loses every resource of the call. The exception comes first, because freeing them clears
     # the record of the trap.
     lose = [
@@ -1312,7 +1329,9 @@ defmodule Hemoplague.Codegen do
       "    (void)argv; (void)outcome;\n",
       decode,
       lock,
+      borrow,
       call,
+      unborrow,
       "    int32_t trap = hemoplague_last_trap_code();\n",
       "    if (trap != 0) {\n        ERL_NIF_TERM raised = hp_trap_error(env, \"#{label}\", trap);\n",
       lose,
