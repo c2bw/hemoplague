@@ -194,10 +194,11 @@ defmodule Hemoplague.Toolchain do
   to save a third of a second. It refuses a store inside a checkout, so `_build` is no place for it.
   """
   def with_store(toolchain, work, fun) do
-    key = work |> Path.expand() |> :erlang.md5() |> Base.encode16(case: :lower)
+    key = work |> shared() |> Path.expand() |> :erlang.md5() |> Base.encode16(case: :lower)
     store = Path.join(System.tmp_dir!(), "hemoplague-store-#{key}")
 
-    # A build that was killed leaves its store behind. Under the same name, the next one removes it.
+    remove_abandoned(store)
+    store = own(store)
     File.rm_rf!(store)
     # Blood also refuses directories that others can write to.
     File.mkdir!(store)
@@ -208,6 +209,29 @@ defmodule Hemoplague.Toolchain do
     after
       File.rm_rf(store)
     end
+  end
+
+  @doc "A name for the files that only this system process uses in place of `path`."
+  def own(path), do: shared(path) <> "~" <> System.pid()
+
+  @doc "The opposite of `own/1`."
+  def shared(path), do: String.replace(path, ~r/~\d+\z/, "")
+
+  @doc "Removes what builds that were killed have left behind under names from `own/1`."
+  def remove_abandoned(path) do
+    directory = Path.dirname(path)
+    hour_ago = System.os_time(:second) - 3600
+
+    with {:ok, names} <- File.ls(directory) do
+      for name <- names,
+          found = Path.join(directory, name),
+          found != path and shared(found) == path,
+          {:ok, %{mtime: time}} <- [File.stat(found, time: :posix)],
+          time < hour_ago,
+          do: File.rm_rf(found)
+    end
+
+    :ok
   end
 
   def run(path, args, opts \\ []) do

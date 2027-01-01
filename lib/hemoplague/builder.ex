@@ -33,8 +33,7 @@ defmodule Hemoplague.Builder do
   @doc "Asks the Blood compiler about the functions in the sources."
   def library!(%__MODULE__{} = build, file) do
     toolchain = toolchain!(file)
-    work = work(build)
-    cache = work <> ".library"
+    cache = work(build) <> ".library"
     key = environment(build, toolchain)
 
     # The question takes a second. Its answer holds until the sources or the tools change.
@@ -43,8 +42,8 @@ defmodule Hemoplague.Builder do
       library
     else
       _ ->
-        library = read_library!(build, toolchain, work)
-        write!(cache, :erlang.term_to_binary({key, library}))
+        library = in_work(build, &read_library!(build, toolchain, &1))
+        install!(:erlang.term_to_binary({key, library}), cache)
         library
     end
   end
@@ -87,8 +86,8 @@ defmodule Hemoplague.Builder do
 
     if not File.regular?(Path.join(ebin, name <> ".so")) do
       Mix.shell().info("Compiling Blood for #{inspect(build.module)}")
-      so = compile!(build, library, natives, toolchain, work(build))
-      install!(File.read!(so), Path.join(ebin, name <> ".so"))
+      so = in_work(build, &File.read!(compile!(build, library, natives, toolchain, &1)))
+      install!(so, Path.join(ebin, name <> ".so"))
     end
 
     prune(build, name)
@@ -158,6 +157,23 @@ defmodule Hemoplague.Builder do
   end
 
   defp work(build), do: Path.join([Mix.Project.app_path(), "hemoplague", inspect(build.module)])
+
+  # Before Mix 1.18, two builds of a project can run at once. So each works in a directory of its own,
+  # which then takes the place of the last one, for people to look at.
+  defp in_work(build, fun) do
+    work = work(build)
+    Toolchain.remove_abandoned(work)
+    own = Toolchain.own(work)
+
+    try do
+      fun.(own)
+    after
+      File.rm_rf(work)
+      # Fails if another build was faster.
+      File.rename(own, work)
+      File.rm_rf(own)
+    end
+  end
 
   # The user's sources become a Blood package of their own, without the `ffi` permission. The
   # Blood compiler then refuses C calls, `std.Unsafe`, I/O and threads in them. Only the generated
@@ -346,7 +362,7 @@ defmodule Hemoplague.Builder do
 
       {output, status} ->
         raise "#{toolchain.cc.path} failed with status #{status} on the NIF wrapper that " <>
-                "Hemoplague generated in #{work}. Please report this.\n\n#{output}"
+                "Hemoplague generated in #{Toolchain.shared(work)}. Please report this.\n\n#{output}"
     end
   end
 
@@ -361,7 +377,7 @@ defmodule Hemoplague.Builder do
 
   # A rename is atomic, so an interrupted build cannot leave half a library behind.
   defp install!(library, target) do
-    temporary = target <> ".tmp"
+    temporary = Toolchain.own(target)
     File.mkdir_p!(Path.dirname(target))
     File.write!(temporary, library)
     File.rename!(temporary, target)
