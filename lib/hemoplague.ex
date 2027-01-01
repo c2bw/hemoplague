@@ -67,6 +67,10 @@ defmodule Hemoplague do
     * `:target` - the system to build for, if it is not this one: `x86_64-linux-gnu`,
       `x86_64-linux-musl`, `aarch64-linux-gnu` or `aarch64-linux-musl`. It needs `:cc`. The
       environment variable `HEMOPLAGUE_TARGET` does the same.
+    * `:cpu` - the processor to build for, such as `"generic"`, `"native"` or `"x86-64-v3"`. By
+      default, that of the environment variable `BLOOD_CPU`, then what Blood chooses, which on
+      x86-64 needs AVX2. `mix hemoplague.precompile` has a default of its own, see the
+      [guide](precompiled.html#processors).
     * `:build` - `true` to build libraries here even if there are precompiled ones. The environment
       variable `HEMOPLAGUE_BUILD=1` does the same.
     * `:allow_untested_blood` - `true` to build with a version of Blood that this version of
@@ -500,12 +504,9 @@ defmodule Hemoplague do
         nil
 
       manifests == [Path.join(source, "package.blood")] ->
-        # Names in `deps` come later or are inside of `Dep { ... }`.
-        manifest = source |> Path.join("package.blood") |> File.read!()
-
-        case Regex.run(~r/^\s*(?:Package\s*\{\s*)?name:\s*"([A-Za-z0-9_.-]+)"/m, manifest) do
-          [_, name] -> %{root: source, name: name}
+        case source |> Path.join("package.blood") |> File.read!() |> Builder.package_name() do
           nil -> fail!(env, "#{source}/package.blood has no line with the name of the package")
+          name -> %{root: source, name: name}
         end
 
       true ->

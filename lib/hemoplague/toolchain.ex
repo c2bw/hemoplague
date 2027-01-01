@@ -15,7 +15,7 @@ defmodule Hemoplague.Toolchain do
          {:ok, blood} <- blood(),
          {:ok, cc} <- cc(),
          {:ok, include} <- erlang_include() do
-      {:ok, %{blood: blood, cc: cc, include: include, target: target}}
+      {:ok, %{blood: blood, cc: cc, include: include, target: target, cpu: cpu()}}
     end
   end
 
@@ -57,6 +57,21 @@ defmodule Hemoplague.Toolchain do
 
   @doc "Blood's name for a target."
   def blood_target(target), do: String.replace(target, "-linux-", "-unknown-linux-")
+
+  @doc "The processor to build for, or nil for the default of Blood."
+  def cpu, do: Application.get_env(:hemoplague, :cpu) || presence(System.get_env("BLOOD_CPU"))
+
+  @doc """
+  The processor for libraries that run elsewhere, or nil for the default of Blood.
+
+  On Linux, that default leaves out processors without AVX2 or, on arm64, without the dot product,
+  and an instruction that is missing ends the VM. On macOS it includes all of Apple silicon.
+  """
+  def portable_cpu do
+    # Only Linux can be a target. A wrong one is reported by the build.
+    linux? = match?({:unix, :linux}, :os.type()) or target() != {:ok, nil}
+    cpu() || if(linux?, do: "generic")
+  end
 
   @doc "Finds the compiler and checks that its version is a tested one."
   def blood do
@@ -186,8 +201,10 @@ defmodule Hemoplague.Toolchain do
 
   def run(path, args, opts \\ []) do
     {store, opts} = Keyword.pop(opts, :store)
+    {cpu, opts} = Keyword.pop(opts, :cpu)
     env = [{"BLOOD_TOOLCHAIN", "local"}, {"LC_ALL", "C"}]
     env = if store, do: [{"BLOOD_DB", store} | env], else: env
+    env = if cpu, do: [{"BLOOD_CPU", cpu} | env], else: env
     System.cmd(path, args, [stderr_to_stdout: true, env: env] ++ opts)
   end
 

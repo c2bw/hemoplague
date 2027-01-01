@@ -114,7 +114,19 @@ defmodule Hemoplague.PackageTest do
     for {manifest, i} <-
           Enum.with_index([
             "Package { name: \"p\" }\n",
-            "// deps: []\nPackage {\n    name: \"p\"\n    test_deps: []\n    deps: [\n    ]\n}\n"
+            "// deps: []\nPackage {\n    name: \"p\"\n    test_deps: []\n    deps: [\n    ]\n}\n",
+            # The names of other packages come first, and are not its own.
+            """
+            // Package { name: "older" }
+            Package {
+                deps: [
+                    Dep {
+                        name: "beam"
+                    }
+                ]
+                name: "p"
+            }
+            """
           ]) do
       write!(root, %{"p#{i}/package.blood" => manifest, "p#{i}/p.blood" => code})
       source = "source: #{inspect(Path.join(root, "p#{i}"))}"

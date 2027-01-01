@@ -37,6 +37,10 @@ Install the development files of Erlang, such as `erlang-dev` on Debian and Ubun
 
 `Hemoplague.LoadError` gives the reason of the system. After moving a build to another machine, `GLIBC_... not found` means that it was built with a newer glibc: build on the older system. If the file is missing, run `mix compile`.
 
+## The VM dies with "Illegal instruction"
+
+The library was built for a newer processor than the one it runs on. By default, Blood needs AVX2 on x86-64, and the dot product instructions on arm64 Linux. This matters if you build a release on one machine and run it on another. Set `config :hemoplague, cpu: "generic"`, or the environment variable `BLOOD_CPU=generic`, and build again. Precompiled libraries made with Hemoplague 0.1.5 or earlier have the same problem: build them here with `HEMOPLAGUE_BUILD=1` as well.
+
 ## A deleted module left its library behind
 
 When you delete or rename a module, its `.so` stays in `_build`, and would become part of a release. Run `mix clean`, or build releases from a clean checkout.

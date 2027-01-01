@@ -208,20 +208,38 @@ defmodule Hemoplague.Builder do
     """)
   end
 
+  @doc "The name that a manifest gives its own package, or nil."
+  def package_name(manifest) do
+    # Only what is directly in `Package { ... }`: a `Dep { ... }` has a name, too.
+    {own, _} =
+      manifest
+      |> blank([])
+      |> :binary.bin_to_list()
+      |> Enum.map_reduce(0, fn
+        char, depth when char in ~c"{[(" -> {char, depth + 1}
+        char, depth when char in ~c"}])" -> {char, depth - 1}
+        char, depth -> {if(depth > 1, do: ?\s, else: char), depth}
+      end)
+
+    with [{at, _}] <- Regex.run(~r/\bname:/, :binary.list_to_bin(own), return: :index),
+         [_, name] <- Regex.run(~r/\Gname:\s*"([A-Za-z0-9_.-]+)"/, manifest, offset: at),
+         do: name
+  end
+
+  # A manifest with spaces for its comments and strings, except those in `keep`.
+  defp blank(manifest, keep) do
+    Regex.replace(~r{"(?:\\.|[^"\\])*"|//[^\n]*}, manifest, fn text ->
+      if text in keep, do: text, else: String.duplicate(" ", byte_size(text))
+    end)
+  end
+
   # Adds `beam` to a manifest of the user, on a line that is there so that lines keep their numbers.
   # They cannot write it themselves: `blood pkg lock` refuses it, as it is not in their directory.
   defp with_deps(manifest, []), do: manifest
 
   defp with_deps(manifest, ["beam"]) do
     dep = "Dep { name: \"beam\" }"
-    blank = &String.duplicate(" ", byte_size(&1))
-    strings_and_comments = ~r{"(?:\\.|[^"\\])*"|//[^\n]*}
-
-    code =
-      Regex.replace(strings_and_comments, manifest, fn
-        "\"beam\"" -> "\"beam\""
-        other -> blank.(other)
-      end)
+    code = blank(manifest, ["\"beam\""])
 
     insert = fn {at, length}, text ->
       {before, rest} = :erlang.split_binary(manifest, at + length)
@@ -297,7 +315,11 @@ defmodule Hemoplague.Builder do
         ) ++
         if(build.optimize, do: ["--opt", to_string(build.optimize)], else: [])
 
-    case Toolchain.run_blood(toolchain.blood.path, args, cd: work, store: toolchain.store) do
+    case Toolchain.run_blood(toolchain.blood.path, args,
+           cd: work,
+           store: toolchain.store,
+           cpu: toolchain.cpu
+         ) do
       {_, 0} -> :ok
       {output, _} -> blood_error!(build, String.trim(output), native_at_line)
     end
@@ -417,6 +439,7 @@ defmodule Hemoplague.Builder do
       Enum.join([toolchain.cc.path | toolchain.cc.args], "\0"),
       toolchain.cc.banner,
       to_string(toolchain.target),
+      to_string(toolchain.cpu),
       toolchain.include,
       to_string(:erlang.system_info(:system_architecture)),
       to_string(:erlang.system_info(:version))
