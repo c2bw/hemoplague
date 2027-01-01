@@ -34,6 +34,23 @@ defmodule Hemoplague.TwoBuildsTest do
     assert File.regular?(Path.join(directory, "Consumer/nif.c"))
   end
 
+  test "a build moves the last one away before it deletes it", %{tmp_dir: tmp_dir} do
+    # Deleting it in its place takes time, in which another build can put its files there and lose
+    # some of them. If no file can be deleted, only a move makes room.
+    [work, new] = for name <- ["Work", "New"], do: Path.join(tmp_dir, name)
+    for directory <- [work, new], do: File.mkdir_p!(directory)
+    File.write!(Path.join(work, "old"), "")
+    File.write!(Path.join(new, "new"), "")
+    File.chmod!(work, 0o500)
+
+    on_exit(fn ->
+      for path <- Path.wildcard(Path.join(tmp_dir, "*")), do: File.chmod!(path, 0o700)
+    end)
+
+    Hemoplague.Toolchain.replace(new, work)
+    assert File.ls!(work) == ["new"]
+  end
+
   test "builds that were killed leave nothing behind for long", %{tmp_dir: tmp_dir} do
     app = Consumer.create!(Path.join(tmp_dir, "app"))
     # Blood refuses a store inside a checkout.
