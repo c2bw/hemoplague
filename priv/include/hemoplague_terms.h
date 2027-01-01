@@ -32,7 +32,10 @@ static ErlNifResourceType *hp_resource_types[HP_RESOURCES + 1];
  * short time that it takes to look something up. `key` names the value in the table. It is 0 while
  * a call has taken the value out, and for good once the value is gone. The other fields say who
  * uses the value: any number of calls that read it, or one that has it for itself. The lock of the
- * shard protects them too. */
+ * shard protects them too.
+ *
+ * A call that traps while it reads never gives its share of the value back. Others can still read,
+ * but nobody can have the value for themselves again, and it is never freed. */
 typedef struct {
     ErlNifMutex *lock;
     ErlNifCond *changed;
@@ -46,6 +49,7 @@ typedef struct {
     uint32_t readers;
     uint32_t waiting; /* Calls that want the value for themselves. */
     bool taken;
+    bool only_read; /* A call trapped while it read the value. */
 } hp_resource;
 
 typedef struct {
@@ -139,7 +143,7 @@ static int hp_by_address(const void *a, const void *b)
     return (left > right) - (left < right);
 }
 
-enum hp_locked { HP_LOCKED, HP_BUSY, HP_TWICE, HP_GONE };
+enum hp_locked { HP_LOCKED, HP_BUSY, HP_TWICE, HP_GONE, HP_ONLY_READ };
 
 /* Locks all resources of a call or none. A normal scheduler must not wait for another call, so it
  * gets HP_BUSY and moves the call to a dirty scheduler. That one waits, and locks in the order of
@@ -178,8 +182,8 @@ HP_UNUSED static enum hp_locked hp_lock(hp_call *call)
             enif_cond_wait(shard->changed, shard->lock);
             resource->waiting -= alone;
         }
-        if (failure == HP_LOCKED && resource->key == 0) {
-            failure = HP_GONE;
+        if (failure == HP_LOCKED && (resource->key == 0 || (alone && resource->only_read))) {
+            failure = resource->key == 0 ? HP_GONE : HP_ONLY_READ;
             /* This one may have been what others waited for. */
             enif_cond_broadcast(shard->changed);
         }
@@ -196,11 +200,18 @@ HP_UNUSED static enum hp_locked hp_lock(hp_call *call)
     return HP_LOCKED;
 }
 
-/* After a trap, on the same thread. Unlocks too. */
+/* After a trap, on the same thread. Unlocks too. What the call may have changed is half done, so its
+ * value goes. That includes values which readers can change, see `steady?` in library.ex. */
 HP_UNUSED static void hp_lose(hp_call *call)
 {
     for (size_t i = 0; i < call->count; i++) {
         hp_resource *resource = call->held[i].resource;
+        if (!call->held[i].alone && hp_steady[resource->kind]) {
+            enif_mutex_lock(resource->shard->lock);
+            resource->only_read = true;
+            enif_mutex_unlock(resource->shard->lock);
+            continue;
+        }
         hp_drops[resource->kind]((uint64_t)(uintptr_t)resource);
         hp_escape();
     }

@@ -8,6 +8,7 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 - `native :parse, max_steps: 1_000_000` ends a call with a `Hemoplague.TrapError` after that many steps, also in an endless loop or a recursion that would exhaust the stack.
 - `schedule: {:dirty_cpu, above: 10_000}` uses a dirty scheduler only for calls with large arguments.
 - The `ArgumentError` for a wrong value inside of an argument says where it is, such as `argument 1 of MyApp.Geo.area/1 at .points[3].x must be a float (f64)`.
+- After a trap in a call that only read a resource, other calls can still read it. Before, it was lost. Resources that contain a type of `std.sync` or a function still are.
 - In development and tests, a native writes a warning to the log when it has held a normal scheduler for more than a millisecond in three calls. `config :hemoplague, warn_slow: false` turns this off.
 - The safety guide says how to enlarge the stack of dirty schedulers.
 

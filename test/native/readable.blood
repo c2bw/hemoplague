@@ -1,0 +1,41 @@
+/// Resources after a trap in a call that only reads them.
+namespace readable
+
+pub struct Entry { name: str, sizes: Vec<u64> }
+pub enum Kind { Plain, Linked(Entry) }
+/// Nothing in it can change while it is read.
+pub struct Index { priv entries: Vec<Entry>, priv names: Map<str, u64>, priv kind: Option<Kind> }
+
+pub struct Counter { hits: std.sync.Atomic<u64> }
+/// A reader can change what is two levels down.
+pub struct Counted { priv counter: Counter, priv sizes: Vec<u64> }
+
+pub fn index(n: u64) -> Index {
+    let entries: Vec<Entry> = []
+    for i in 0..n { entries.push(Entry { name: "entry", sizes: [i] }) }
+    Index { entries, names: Map.new<str, u64>(), kind: .Some(.Plain) }
+}
+pub fn size(index: Index) -> u64 { index.entries.len() }
+pub fn at(index: Index, at: u64) -> u64 { index.entries[at].sizes[0] }
+pub fn at_or_first(index: Index, other: Index, at: u64) -> u64 { index.entries[at].sizes[0] + other.entries[0].sizes[0] }
+pub fn add(mut index: Index, size: u64) -> u64 {
+    index.entries.push(Entry { name: "more", sizes: [size] })
+    index.entries.len()
+}
+pub fn add_then_trap(mut index: Index, at: u64) -> u64 {
+    index.entries.push(Entry { name: "more", sizes: [] })
+    index.entries[at].sizes[0]
+}
+pub fn finish(move index: Index) -> u64 { index.entries.len() }
+pub fn sizes(indexes: Vec<Index>) -> u64 {
+    let total: u64 = 0
+    for i in 0..indexes.len() { total += indexes[i].entries.len() }
+    total
+}
+pub fn copy_to(mut to: Index, from: Index, at: u64) -> u64 {
+    to.entries.push(Entry { name: "copy", sizes: [from.entries[at].sizes[0]] })
+    to.entries.len()
+}
+
+pub fn counted() -> Counted { Counted { counter: Counter { hits: std.sync.Atomic.new<u64>(0) }, sizes: [0] } }
+pub fn hits(counted: Counted, at: u64) -> u64 { counted.sizes[at] + counted.counter.hits.load(std.sync.Ordering.SeqCst) }

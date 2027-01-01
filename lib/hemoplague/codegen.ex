@@ -13,7 +13,8 @@ defmodule Hemoplague.Codegen do
   #   -1  a float in the result is NaN or infinite
   #   -3  the term is the reason of an exception
   #   -4  the result has an atom that does not exist
-  #   -5  a resource is gone, because another call that read it at the same time trapped
+  #   -5  a resource is gone, because another call that read it at the same time trapped and
+  #       readers can change it
   #   -6  the result is nested too deeply
 
   alias Hemoplague.{Native, Type}
@@ -1229,6 +1230,8 @@ defmodule Hemoplague.Codegen do
         #{for index <- 0..(length(resources) - 1)//1, do: "hp_table#{index}, "}NULL};
     static void (*const hp_drops[HP_RESOURCES + 1])(uint64_t) = {
         #{for index <- 0..(length(resources) - 1)//1, do: "hp_drop#{index}, "}NULL};
+    static const bool hp_steady[HP_RESOURCES + 1] = {
+        #{for name <- resources, do: "#{plan.types[name].steady?}, "}false};
     static const char *const hp_resource_names[HP_RESOURCES + 1] = {
         #{for name <- resources, do: "\"#{name}\", "}NULL};
 
@@ -1357,6 +1360,8 @@ defmodule Hemoplague.Codegen do
                 #{raises("ArgumentError", string("#{label} was given the same resource twice"))}
             case HP_GONE:
                 #{gone}
+            case HP_ONLY_READ:
+                #{raises("ArgumentError", string("#{label} was given a resource that can only be read now: an earlier call trapped while reading it"))}
             }
         """
       else
@@ -1397,7 +1402,7 @@ defmodule Hemoplague.Codegen do
                hp_borrowed.count = #{length(sources)};
            """, "    hp_borrowed.count = 0;\n"}
 
-    # A trap loses every resource of the call. The exception comes first, because freeing them clears
+    # A trap loses the resources of the call, see `hp_lose`. The exception comes first, because freeing them clears
     # the record of the trap.
     lose = [
       if(direct?, do: "", else: "        hp_escape();\n"),

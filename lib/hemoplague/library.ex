@@ -296,7 +296,7 @@ defmodule Hemoplague.Library do
       sig =~ ~r/\bstruct / and item["text"] =~ ~r/^  priv /m ->
         if String.starts_with?(name, "std."),
           do: %{kind: :unsupported, reason: "`#{name}`, whose fields are private"},
-          else: %{kind: :resource}
+          else: %{kind: :resource, steady?: steady?(name, state, [])}
 
       sig =~ ~r/\bstruct / ->
         fields = for member <- members, do: field(member["name"], Signature.type!(member["ty"]))
@@ -343,6 +343,39 @@ defmodule Hemoplague.Library do
       true ->
         %{kind: :unsupported, reason: "`#{name}`"}
     end
+  end
+
+  # Whether nobody can change a value of this type while only reading it. Everything that is not known
+  # to be so counts as changeable, above all `std.sync`, closures and type parameters.
+  defp steady?(name, state, seen) do
+    item = state.items[name]
+
+    texts =
+      cond do
+        name in seen ->
+          []
+
+        item == nil ->
+          nil
+
+        item["sig"] =~ ~r/\b(struct|enum) / ->
+          for %{"ty" => text} <- item["member_docs"], do: text
+
+        true ->
+          Regex.run(~r/\btype .*?= (.*?)(?: where .*)?\z/s, item["sig"], capture: :all_but_first)
+      end
+
+    texts != nil and
+      Enum.all?(Enum.reject(texts, &is_nil/1), fn text ->
+        # Names, but not those of the fields of an enum.
+        not (text =~ "->") and
+          ~r/\b[A-Za-z_][\w.]*\b(?!\s*:)/
+          |> Regex.scan(text)
+          |> Enum.all?(fn [inner] ->
+            builtin(inner) != nil or opaque(inner) != nil or
+              steady?(resolve(inner, parent(name), state), state, [name | seen])
+          end)
+      end)
   end
 
   defp field(name, type), do: %{name: name, atom: String.to_atom(name), type: type}

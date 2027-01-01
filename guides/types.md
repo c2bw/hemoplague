@@ -279,7 +279,7 @@ iex> MyApp.Counter.finish(counter)
 - Arguments and results can contain resources: in a `Vec`, `Option`, tuple, struct, enum, or the success of a `Result`. They cannot be in a `Map`, a message, an error, a view or an `:untagged` enum. A call gets the resources inside an argument alone, also if it only reads them, and `move` consumes them all.
 - The number of resources is limited only by memory.
 - Threads must be able to share what a resource contains. For state that readers change, use the types of `std.sync`, such as `std.sync.Atomic`.
-- A [trap](safety.md#what-a-trap-costs) loses every resource of the call.
+- A [trap](safety.md#what-a-trap-costs) loses the resources that the call could change. Those that it only read can still be read, but no longer changed or consumed.
 
 ## What is copied
 
