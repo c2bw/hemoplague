@@ -88,6 +88,8 @@ Only the two exception modules are used at runtime.
 
 **Parts of an argument are found by their address.** A `[u8]` in a result that lies inside of a `[u8]` argument becomes a sub-binary of it. Hemoplague compares addresses in C when it makes a binary, so Blood code needs no annotation and no offsets, and the same address always means the same bytes. Only the environment of the call may refer to its arguments, so messages get copies. Parts of up to 64 bytes are copied, as a reference takes about as much memory and would keep the argument alive. Splitting 20 MB into lines of 100 bytes takes 25 instead of 46 ms, and a part of 64 MB less than 1 µs instead of 14 ms.
 
+**C reads lists of numbers.** A parameter like `[f64]` crosses the C interface as a pointer and a length. C fills one block from the list and frees it when the call ends, also after a trap. This takes one call from Blood into C less for each element: 13 instead of 33 ms for a million floats.
+
 **Other results are copied.** We tried binaries that point into Blood's memory. They were slower up to 1 MB and only about 20% faster from 4 MB, which was not worth a second kind of memory to manage.
 
 **Calls report their time.** A call on a normal scheduler tells the VM how much of its time slice it used. Functions of plain numbers do not, as reading the clock would double their time.

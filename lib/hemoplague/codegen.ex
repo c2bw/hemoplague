@@ -4,7 +4,7 @@ defmodule Hemoplague.Codegen do
   # C ABI, and a C file that turns those exports into a NIF library. The same input always gives
   # the same text.
   #
-  # A function of scalars and `[u8]` is exported as it is ("direct"). Any other export gets Erlang
+  # A function of scalars and slices of numbers is exported as it is ("direct"). Any other export gets Erlang
   # terms, and generated Blood code converts them by calling back into `hemoplague_terms.h`. Such
   # an export writes the resulting term to `out` and returns a status:
   #
@@ -18,7 +18,9 @@ defmodule Hemoplague.Codegen do
   #   -6  the result is nested too deeply
 
   alias Hemoplague.{Native, Type}
-  import Hemoplague.Type, only: [is_integer_type: 1, is_float_type: 1, is_number_type: 1]
+
+  import Hemoplague.Type,
+    only: [is_integer_type: 1, is_float_type: 1, is_number_type: 1, is_scalar: 1]
 
   @bindings "hemoplague_bindings"
 
@@ -1291,21 +1293,36 @@ defmodule Hemoplague.Codegen do
                     #{refuse}
             """
 
-          _ ->
-            if Type.direct?(type) do
-              {c, get} =
-                if type == :binary_view,
-                  do: {"ErlNifBinary", "binary"},
-                  else: {Type.c(type), type}
+          {:list_view, number} when is_number_type(number) ->
+            """
+                HP_NUMBERS #{name} = {0};
+                switch (hp_get_list_#{number}(env, argv[#{position}], &#{name}, "#{Type.describe(number)}")) {
+                case HP_READ:
+                    break;
+                case HP_REFUSED:
+                    #{refuses(position, label, Enum.at(messages, position))}
+                case HP_NO_MEMORY:
+                    return *outcome = HP_RAISE, enif_make_atom(env, "system_limit");
+                }
+            """
 
-              """
-                  #{c} #{name};
-                  if (!hp_get_#{get}(env, argv[#{position}], &#{name}))
-                      #{refuse}
-              """
-            else
-              []
-            end
+          :binary_view ->
+            """
+                ErlNifBinary #{name};
+                if (!hp_get_binary(env, argv[#{position}], &#{name}))
+                    #{refuse}
+            """
+
+          type when is_scalar(type) ->
+            """
+                #{Type.c(type)} #{name};
+                if (!hp_get_#{type}(env, argv[#{position}], &#{name}))
+                    #{refuse}
+            """
+
+          # Blood converts the others.
+          _ ->
+            []
         end
       end
 
@@ -1372,6 +1389,7 @@ defmodule Hemoplague.Codegen do
       Enum.map(arguments, fn {{%{type: type}, name}, position} ->
         case type do
           :binary_view -> "#{name}.data, #{name}.size"
+          {:list_view, number} when is_number_type(number) -> "#{name}.data, #{name}.size"
           {:resource, _} -> "(uint64_t)(uintptr_t)#{name}"
           _ -> if Type.direct?(type), do: name, else: "argv[#{position}]"
         end
@@ -1449,7 +1467,7 @@ defmodule Hemoplague.Codegen do
     # Functions of plain numbers are the shortest calls, and the clock would double their time.
     timed? =
       native.schedule != :dirty_cpu and
-        not (Native.direct?(native) and :binary_view not in Enum.map(native.parameters, & &1.type))
+        not (Native.direct?(native) and Enum.all?(native.parameters, &(&1.type in Type.scalars())))
 
     clock = "    ErlNifTime start = enif_monotonic_time(ERL_NIF_USEC);\n"
 

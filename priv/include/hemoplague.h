@@ -211,6 +211,48 @@ HP_UNUSED static ERL_NIF_TERM hp_trap_error(ErlNifEnv *env, const char *function
     return hp_exception(env, "Elixir.Hemoplague.TrapError", keys, values, 6);
 }
 
+/* ---- Lists of numbers, in one block that lives as long as the call ---- */
+
+typedef struct {
+    void *data;
+    size_t size;
+} hp_numbers;
+
+/* Runs when the variable goes out of scope, so also after a trap. */
+HP_UNUSED static void hp_free_numbers(hp_numbers *numbers)
+{
+    if (numbers->data != NULL)
+        enif_free(numbers->data);
+}
+#define HP_NUMBERS __attribute__((cleanup(hp_free_numbers))) hp_numbers
+
+enum hp_read { HP_READ, HP_REFUSED, HP_NO_MEMORY };
+
+/* Blood never gets NULL, also not for an empty list. */
+#define HP_GET_NUMBERS(name, type)                                                       \
+    HP_UNUSED static enum hp_read hp_get_list_##name(ErlNifEnv *env, ERL_NIF_TERM list,  \
+                                                     hp_numbers *out, const char *expected) \
+    {                                                                                    \
+        unsigned length;                                                                 \
+        ERL_NIF_TERM head, tail = list;                                                  \
+        if (!enif_get_list_length(env, list, &length))                                   \
+            return HP_REFUSED;                                                           \
+        type *data = enif_alloc(((size_t)length + 1) * sizeof(type));                    \
+        if (data == NULL)                                                                \
+            return HP_NO_MEMORY;                                                         \
+        out->data = data;                                                                \
+        out->size = length;                                                              \
+        for (unsigned i = 0; enif_get_list_cell(env, tail, &head, &tail); i++) {         \
+            if (!hp_get_##name(env, head, &data[i])) {                                   \
+                char step[16];                                                           \
+                enif_snprintf(step, sizeof(step), "[%u]", i);                            \
+                hp_wrong_at(step, expected);                                             \
+                return HP_REFUSED;                                                       \
+            }                                                                            \
+        }                                                                                \
+        return HP_READ;                                                                  \
+    }
+
 /* ---- Arguments: false means the term does not fit the type exactly ---- */
 
 #define HP_GET_SIGNED(name, type, min, max)                                              \
@@ -256,6 +298,16 @@ HP_UNUSED static bool hp_get_f32(ErlNifEnv *env, ERL_NIF_TERM term, float *out)
     *out = (float)value;
     return isfinite(*out);
 }
+
+HP_GET_NUMBERS(i8, int8_t)
+HP_GET_NUMBERS(i16, int16_t)
+HP_GET_NUMBERS(i32, int32_t)
+HP_GET_NUMBERS(i64, int64_t)
+HP_GET_NUMBERS(u16, uint16_t)
+HP_GET_NUMBERS(u32, uint32_t)
+HP_GET_NUMBERS(u64, uint64_t)
+HP_GET_NUMBERS(f32, float)
+HP_GET_NUMBERS(f64, double)
 
 HP_UNUSED static bool hp_get_bool(ErlNifEnv *env, ERL_NIF_TERM term, bool *out)
 {

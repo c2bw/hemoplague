@@ -93,8 +93,8 @@ defmodule Hemoplague.Library do
             :ok
         end
 
-        # Only `[u8]` and `[[u8]]` are passed without a copy.
-        type = if type in [:binary_view, @binaries], do: type, else: owned
+        # Slices of numbers and `[[u8]]` need no memory from Blood.
+        type = if Type.direct?(type) or type == @binaries, do: type, else: owned
         %{name: parameter.name, mode: parameter.mode, type: type}
       end
 

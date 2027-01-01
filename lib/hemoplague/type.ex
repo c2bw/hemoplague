@@ -33,6 +33,7 @@ defmodule Hemoplague.Type do
   def scalars, do: @scalars
 
   @doc "Whether an argument crosses the C ABI as it is, instead of as an Erlang term."
+  def direct?({:list_view, type}) when is_number_type(type), do: true
   def direct?(type), do: type in [:binary_view | @scalars]
 
   @doc "How a type is written in a `native` declaration."
@@ -112,8 +113,9 @@ defmodule Hemoplague.Type do
   def owned({:view, type}), do: owned(type)
   def owned(type), do: type
 
-  @doc "The C types that carry one scalar or `[u8]` across Blood's C ABI."
+  @doc "The C types that carry one scalar or a slice of numbers across Blood's C ABI."
   def c_abi(:binary_view), do: ["const uint8_t *", "size_t"]
+  def c_abi({:list_view, type}), do: ["const #{c(type)} *", "size_t"]
   def c_abi(type), do: [c(type)]
 
   @doc "The C type of a scalar."
