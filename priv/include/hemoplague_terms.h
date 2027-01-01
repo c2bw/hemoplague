@@ -32,7 +32,10 @@ static ErlNifResourceType *hp_resource_types[HP_RESOURCES + 1];
  * short time that it takes to look something up. `key` names the value in the table. It is 0 while
  * a call has taken the value out, and for good once the value is gone. The other fields say who
  * uses the value: any number of calls that read it, or one that has it for itself. The lock of the
- * shard protects them too. */
+ * shard protects them too.
+ *
+ * A call that traps while it reads never gives its share of the value back. Others can still read,
+ * but nobody can have the value for themselves again, and it is never freed. */
 typedef struct {
     ErlNifMutex *lock;
     ErlNifCond *changed;
@@ -46,6 +49,7 @@ typedef struct {
     uint32_t readers;
     uint32_t waiting; /* Calls that want the value for themselves. */
     bool taken;
+    bool only_read; /* A call trapped while it read the value. */
 } hp_resource;
 
 typedef struct {
@@ -139,7 +143,7 @@ static int hp_by_address(const void *a, const void *b)
     return (left > right) - (left < right);
 }
 
-enum hp_locked { HP_LOCKED, HP_BUSY, HP_TWICE, HP_GONE };
+enum hp_locked { HP_LOCKED, HP_BUSY, HP_TWICE, HP_GONE, HP_ONLY_READ };
 
 /* Locks all resources of a call or none. A normal scheduler must not wait for another call, so it
  * gets HP_BUSY and moves the call to a dirty scheduler. That one waits, and locks in the order of
@@ -178,8 +182,8 @@ HP_UNUSED static enum hp_locked hp_lock(hp_call *call)
             enif_cond_wait(shard->changed, shard->lock);
             resource->waiting -= alone;
         }
-        if (failure == HP_LOCKED && resource->key == 0) {
-            failure = HP_GONE;
+        if (failure == HP_LOCKED && (resource->key == 0 || (alone && resource->only_read))) {
+            failure = resource->key == 0 ? HP_GONE : HP_ONLY_READ;
             /* This one may have been what others waited for. */
             enif_cond_broadcast(shard->changed);
         }
@@ -196,11 +200,18 @@ HP_UNUSED static enum hp_locked hp_lock(hp_call *call)
     return HP_LOCKED;
 }
 
-/* After a trap, on the same thread. Unlocks too. */
+/* After a trap, on the same thread. Unlocks too. What the call may have changed is half done, so its
+ * value goes. That includes values which readers can change, see `steady?` in library.ex. */
 HP_UNUSED static void hp_lose(hp_call *call)
 {
     for (size_t i = 0; i < call->count; i++) {
         hp_resource *resource = call->held[i].resource;
+        if (!call->held[i].alone && hp_steady[resource->kind]) {
+            enif_mutex_lock(resource->shard->lock);
+            resource->only_read = true;
+            enif_mutex_unlock(resource->shard->lock);
+            continue;
+        }
         hp_drops[resource->kind]((uint64_t)(uintptr_t)resource);
         hp_escape();
     }
@@ -413,6 +424,69 @@ static int hp_load(ErlNifEnv *env)
     return hp_job_type == NULL ? -1 : 0;
 }
 
+/* ---- Where a wrong term is, see hp_place ---- */
+
+/* A short key as in Elixir, or `...`. All of it is ASCII. */
+static void hp_write_key(ErlNifEnv *env, ERL_NIF_TERM key, char *out, size_t size)
+{
+    ErlNifBinary binary;
+    ErlNifSInt64 small;
+    ErlNifUInt64 large;
+    double real;
+    unsigned length;
+    bool plain;
+
+    if (enif_is_atom(env, key))
+        plain = enif_get_atom_length(env, key, &length, ERL_NIF_LATIN1) && length <= 40;
+    else
+        /* Printing an integer of any size could take seconds. */
+        plain = enif_get_int64(env, key, &small) || enif_get_uint64(env, key, &large) ||
+                enif_get_double(env, key, &real);
+
+    enif_snprintf(out, size, "...");
+    if (enif_is_binary(env, key) && enif_inspect_binary(env, key, &binary) && binary.size <= 40) {
+        plain = true;
+        for (size_t i = 0; i < binary.size; i++)
+            plain = plain && binary.data[i] >= ' ' && binary.data[i] <= '~' &&
+                    binary.data[i] != '"' && binary.data[i] != '\\';
+        if (plain)
+            enif_snprintf(out, size, "\"%.*s\"", (int)binary.size, (const char *)binary.data);
+    } else if (plain) {
+        enif_snprintf(out, size, "%T", key);
+    }
+    for (size_t i = 0; out[i] != '\0'; i++)
+        if (out[i] < ' ' || out[i] > '~')
+            out[i] = '?';
+}
+
+/* `value` is a position, for a field that of its name among the atoms, or the key of a map. */
+void hp_term_wrong_at(uint64_t env, uint32_t kind, uint64_t value, uint32_t expected)
+{
+    char step[80], key[64];
+    if (kind == 2) {
+        /* A name can be longer than the rest. */
+        char field[300];
+        enif_snprintf(field, sizeof(field), ".%s", hp_atom_names[value]);
+        hp_wrong_at(field, hp_descriptions[expected]);
+        return;
+    }
+    switch (kind) {
+    case 0:
+        enif_snprintf(step, sizeof(step), "[%lu]", (unsigned long)value);
+        break;
+    case 1:
+        enif_snprintf(step, sizeof(step), ".elem(%lu)", (unsigned long)value);
+        break;
+    default:
+        hp_write_key(HP_ENV, value, key, sizeof(key));
+        enif_snprintf(step, sizeof(step), kind == 3 ? "[%s]" : ".key(%s)", key);
+    }
+    hp_wrong_at(step, hp_descriptions[expected]);
+}
+
+/* After a variant without a tag was tried, and another may fit. */
+void hp_term_right(void) { hp_place[0] = '\0'; }
+
 /* ---- Terms. A function that returns int32_t gives 0 if the term does not fit. ---- */
 
 uint64_t hp_term_atom(uint32_t index) { return hp_atoms[index]; }
@@ -451,9 +525,46 @@ void hp_term_copy_binary(uint64_t env, uint64_t term, uint8_t *out, size_t size)
         memcpy(out, binary.data, size);
 }
 
+/* The `[u8]` arguments of the call on this thread, which its result may have parts of. They are
+ * terms of `env`, so a message, which has an environment of its own, cannot refer to them. */
+typedef struct {
+    ErlNifBinary binary;
+    ERL_NIF_TERM term;
+} hp_source;
+
+static _Thread_local struct {
+    ErlNifEnv *env;
+    const hp_source *sources;
+    size_t count;
+} hp_borrowed;
+
+/* A part up to this size is copied. That takes no more memory than a reference to it, and does not
+ * keep the whole argument alive. */
+#define HP_SMALL_PART 64
+
+/* Bytes that lie inside of an argument become a part of it, as with binary_part/3. */
+static bool hp_find_part(ErlNifEnv *env, const uint8_t *data, size_t size, ERL_NIF_TERM *out)
+{
+    if (size <= HP_SMALL_PART || env != hp_borrowed.env)
+        return false;
+    for (size_t i = 0; i < hp_borrowed.count; i++) {
+        const hp_source *source = &hp_borrowed.sources[i];
+        uintptr_t start = (uintptr_t)source->binary.data;
+        uintptr_t at = (uintptr_t)data;
+        if (at < start || at - start > source->binary.size ||
+            size > source->binary.size - (at - start))
+            continue;
+        *out = enif_make_sub_binary(env, source->term, at - start, size);
+        return true;
+    }
+    return false;
+}
+
 uint64_t hp_term_make_binary(uint64_t env, const uint8_t *data, size_t size)
 {
     ERL_NIF_TERM term;
+    if (hp_find_part(HP_ENV, data, size, &term))
+        return term;
     unsigned char *out = enif_make_new_binary(HP_ENV, size, &term);
     if (size > 0)
         memcpy(out, data, size);

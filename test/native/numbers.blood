@@ -1,0 +1,35 @@
+/// Lists of numbers.
+namespace numbers
+
+pub struct Sum { priv total: f64 }
+
+pub fn rest_i8(xs: [i8]) -> [i8] { if xs.is_empty() { xs } else { xs[1..xs.len()] } }
+pub fn at_i8(xs: [i8], at: u64) -> i8 { xs[at] }
+pub fn rest_i16(xs: [i16]) -> [i16] { if xs.is_empty() { xs } else { xs[1..xs.len()] } }
+pub fn at_i16(xs: [i16], at: u64) -> i16 { xs[at] }
+pub fn rest_i32(xs: [i32]) -> [i32] { if xs.is_empty() { xs } else { xs[1..xs.len()] } }
+pub fn at_i32(xs: [i32], at: u64) -> i32 { xs[at] }
+pub fn rest_i64(xs: [i64]) -> [i64] { if xs.is_empty() { xs } else { xs[1..xs.len()] } }
+pub fn at_i64(xs: [i64], at: u64) -> i64 { xs[at] }
+pub fn rest_u16(xs: [u16]) -> [u16] { if xs.is_empty() { xs } else { xs[1..xs.len()] } }
+pub fn at_u16(xs: [u16], at: u64) -> u16 { xs[at] }
+pub fn rest_u32(xs: [u32]) -> [u32] { if xs.is_empty() { xs } else { xs[1..xs.len()] } }
+pub fn at_u32(xs: [u32], at: u64) -> u32 { xs[at] }
+pub fn rest_u64(xs: [u64]) -> [u64] { if xs.is_empty() { xs } else { xs[1..xs.len()] } }
+pub fn at_u64(xs: [u64], at: u64) -> u64 { xs[at] }
+pub fn rest_f32(xs: [f32]) -> [f32] { if xs.is_empty() { xs } else { xs[1..xs.len()] } }
+pub fn at_f32(xs: [f32], at: u64) -> f32 { xs[at] }
+pub fn rest_f64(xs: [f64]) -> [f64] { if xs.is_empty() { xs } else { xs[1..xs.len()] } }
+pub fn at_f64(xs: [f64], at: u64) -> f64 { xs[at] }
+
+pub fn dot(a: [f64], b: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..a.len() { sum += a[i] * b[i] }
+    sum
+}
+pub fn mixed(name: str, xs: [i32], data: [u8], ys: Vec<i64>) -> (str, u64) { (name.clone(), xs.len() + data.len() + ys.len()) }
+pub fn sum() -> Sum { Sum { total: 0.0 } }
+pub fn add(mut sum: Sum, xs: [f64]) -> f64 {
+    for x in xs { sum.total += x }
+    sum.total
+}

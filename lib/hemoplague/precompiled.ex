@@ -82,7 +82,13 @@ defmodule Hemoplague.Precompiled do
   @doc "What the module and its library must agree on. The VM refuses anything else."
   def interface(natives) do
     natives
-    |> Enum.map(&{&1.name, Native.arity(&1), &1.function, &1.schedule, &1.raise?})
+    |> Enum.map(fn native ->
+      found =
+        {native.name, Native.arity(native), native.function, native.schedule, native.raise?}
+
+      # Only if it is there, so that libraries made before 0.1.7 still fit.
+      if native.max_steps, do: Tuple.insert_at(found, 5, native.max_steps), else: found
+    end)
     |> Enum.sort()
   end
 

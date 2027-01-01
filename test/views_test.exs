@@ -50,9 +50,15 @@ defmodule Hemoplague.ViewsTest do
   end
 
   test "anything but a list of binaries is refused" do
-    message = "argument 1 of Hemoplague.Test.Views.total/1 must be a list, each element a binary"
+    total = "argument 1 of Hemoplague.Test.Views.total/1"
 
-    for wrong <- ["binary", :atom, nil, [1], ["a", nil], [["a"]], [<<1::3>>], ["a" | "b"]] do
+    for wrong <- ["binary", :atom, nil, ["a" | "b"]] do
+      message = total <> " must be a list, each element a binary"
+      assert_raise ArgumentError, message, fn -> Views.total(wrong) end
+    end
+
+    for {wrong, at} <- [{[1], 0}, {["a", nil], 1}, {[["a"]], 0}, {[<<1::3>>], 0}] do
+      message = total <> " at [#{at}] must be a binary"
       assert_raise ArgumentError, message, fn -> Views.total(wrong) end
     end
   end

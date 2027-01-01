@@ -56,3 +56,21 @@ jobs:
       - run: cat tmp/traps.txt
       - run: mix docs --warnings-as-errors
         if: matrix.elixir == '1.20'
+
+  alpine:
+    runs-on: ubuntu-24.04
+    container: elixir:1.20-otp-29-alpine
+    env:
+      BLOOD_VERSION: 0.0.30
+    steps:
+      - run: apk add gcompat libgcc clang lld gcc musl-dev binutils curl git bash
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSLO "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          sh install.sh --version "$BLOOD_VERSION"
+          rm install.sh
+      - run: mix local.hex --force
+      - run: mix deps.get --check-locked
+      - run: mix hemoplague.doctor
+      - run: mix test --warnings-as-errors

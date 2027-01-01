@@ -4,7 +4,7 @@ defmodule Hemoplague.Codegen do
   # C ABI, and a C file that turns those exports into a NIF library. The same input always gives
   # the same text.
   #
-  # A function of scalars and `[u8]` is exported as it is ("direct"). Any other export gets Erlang
+  # A function of scalars and slices of numbers is exported as it is ("direct"). Any other export gets Erlang
   # terms, and generated Blood code converts them by calling back into `hemoplague_terms.h`. Such
   # an export writes the resulting term to `out` and returns a status:
   #
@@ -13,11 +13,15 @@ defmodule Hemoplague.Codegen do
   #   -1  a float in the result is NaN or infinite
   #   -3  the term is the reason of an exception
   #   -4  the result has an atom that does not exist
-  #   -5  a resource is gone, because another call that read it at the same time trapped
+  #   -5  a resource is gone, because another call that read it at the same time trapped and
+  #       readers can change it
   #   -6  the result is nested too deeply
+  #   -7  an integer in the result is too large
 
   alias Hemoplague.{Native, Type}
-  import Hemoplague.Type, only: [is_integer_type: 1, is_float_type: 1, is_number_type: 1]
+
+  import Hemoplague.Type,
+    only: [is_integer_type: 1, is_float_type: 1, is_number_type: 1, is_scalar: 1]
 
   @bindings "hemoplague_bindings"
 
@@ -36,7 +40,7 @@ defmodule Hemoplague.Codegen do
     |> String.split("\n")
     |> Enum.take(line)
     |> Enum.reverse()
-    |> Enum.find_value(&Regex.run(~r/\A@export\("hp_f(\d+)"\)/, &1))
+    |> Enum.find_value(&Regex.run(~r/\A@(?:export\("hp_f|budget\(.*\) fn limited)(\d+)/, &1))
     |> case do
       [_, index] -> Enum.at(natives, String.to_integer(index))
       nil -> nil
@@ -88,6 +92,8 @@ defmodule Hemoplague.Codegen do
       encoders: index(Enum.filter(encoders, &helper?/1)),
       resources: index(for {:resource, name} <- used, do: name),
       shapes: index(shapes),
+      # The binaries of view_terms.blood come first.
+      descriptions: index(Enum.uniq(Enum.map([:binary | decoders], &Type.describe(&1, types)))),
       atoms:
         index(Enum.uniq([nil, true, false, :ok, :error, :__struct__, :__exception__ | atoms]))
     }
@@ -243,13 +249,13 @@ defmodule Hemoplague.Codegen do
     if n < 0 { fail BadTerm {} }
     let cells: Vec<u64> = Vec.filled<u64>(n.to_u64(), 0)
     Nif.list_items(env, term, mut cells)
-    for i in 0..cells.len() { #{scan(type, "cells[i]", plan)} }
+    for i in 0..cells.len() { #{scan(type, "cells[i]", {:index, "i"}, plan)} }
     """
   end
 
   defp scan_body({:cases, cases, otherwise}, plan) do
     [
-      for %{setup: setup, test: test, inner: inner, parts: parts} <- cases do
+      for %{setup: setup, test: test, inner: inner, parts: parts} = part <- cases do
         [
           setup,
           "if #{test} {\n",
@@ -257,7 +263,9 @@ defmodule Hemoplague.Codegen do
             do: "    #{inner.setup}    if !(#{inner.test}) { fail BadTerm {} }\n",
             else: ""
           ),
-          Enum.map(parts, fn {type, term} -> scan(type, term, plan) <> "\n" end),
+          for({{type, term}, step} <- Enum.zip(parts, part.steps)) do
+            scan(type, term, outer_step(part, step), plan) <> "\n"
+          end,
           "    return\n}\n"
         ]
       end,
@@ -266,13 +274,46 @@ defmodule Hemoplague.Codegen do
     |> IO.iodata_to_binary()
   end
 
-  defp scan({:resource, name}, term, plan),
-    do: "if Nif.collect(env, call, #{term}, #{plan.resources[name]}) == 0 { fail BadTerm {} }"
+  defp scan({:resource, name} = type, term, step, plan),
+    do:
+      "if Nif.collect(env, call, #{term}, #{plan.resources[name]}) == 0 { #{wrong_at(type, step, plan)}fail BadTerm {} }"
 
-  defp scan(type, term, plan) do
+  defp scan(type, term, step, plan) do
     if Type.resource?(type, plan.types),
-      do: "scan#{plan.decoders[type]}(env, call, #{term})?",
-      else: "let _ = #{decode(type, term, plan)}"
+      do: placed("scan#{plan.decoders[type]}(env, call, #{term})?", type, step, plan),
+      else: "let _ = #{decode(type, term, step, plan)}"
+  end
+
+  # The payload of a variant with names is a map in a tuple.
+  defp outer_step(%{inner: nil}, step), do: step
+  defp outer_step(_, step), do: {:inside, step}
+
+  # `code` can fail, and then says where. The steps from a term to one inside of it are `{:index, i}`
+  # in a list, `{:elem, i}` in a tuple, `{:field, name}` in a map with known keys, `{:value, key}` and
+  # `{:key, key}` in others, `{:inside, step}` in the payload of a variant, and nil if it is the same.
+  defp placed(code, type, step, plan) do
+    case wrong_at(type, step, plan) do
+      "" -> code
+      wrong -> "(try { #{code} } catch { BadTerm {} => { #{wrong}fail BadTerm {} } })"
+    end
+  end
+
+  defp wrong_at(_, nil, _), do: ""
+
+  defp wrong_at(type, {:inside, step}, plan),
+    do: wrong_at(type, step, plan) <> wrong_at(type, {:elem, 1}, plan)
+
+  defp wrong_at(type, {kind, value}, plan) do
+    {kind, value} =
+      case kind do
+        :index -> {0, value}
+        :elem -> {1, value}
+        :field -> {2, plan.atoms[value]}
+        :value -> {3, value}
+        :key -> {4, value}
+      end
+
+    "Nif.wrong_at(env, #{kind}, #{value}, #{plan.descriptions[Type.describe(type, plan.types)]}); "
   end
 
   # How a term is taken apart: `{:each, type}` for lists, or the cases of the term, each with a
@@ -287,6 +328,7 @@ defmodule Hemoplague.Codegen do
          test: "#{term} == #{atom(plan, nil)}",
          inner: nil,
          parts: [],
+         steps: [],
          pattern: ".None",
          names: []
        },
@@ -295,6 +337,7 @@ defmodule Hemoplague.Codegen do
          test: "#{term} != #{atom(plan, nil)}",
          inner: nil,
          parts: [{type, term}],
+         steps: [nil],
          pattern: ".Some(v0)",
          names: ["v0"]
        }
@@ -335,6 +378,7 @@ defmodule Hemoplague.Codegen do
               test: "#{term} == #{tag}",
               inner: nil,
               parts: [],
+              steps: [],
               pattern: ".#{variant.name}",
               names: []
             }
@@ -360,6 +404,7 @@ defmodule Hemoplague.Codegen do
               test: tuple.test <> " && t#{index}[0] == #{tag}",
               inner: shape,
               parts: shape.parts,
+              steps: shape.steps,
               pattern: ".#{variant.name} { #{field_pattern(fields)} }",
               names: value_names(fields)
             }
@@ -379,7 +424,8 @@ defmodule Hemoplague.Codegen do
       parts:
         types
         |> Enum.with_index(skip)
-        |> Enum.map(fn {type, i} -> {type, "#{variable}[#{i}]"} end)
+        |> Enum.map(fn {type, i} -> {type, "#{variable}[#{i}]"} end),
+      steps: types |> Enum.with_index(skip) |> Enum.map(fn {_, i} -> {:elem, i} end)
     }
   end
 
@@ -391,7 +437,8 @@ defmodule Hemoplague.Codegen do
       test: "Nif.get_shape(env, #{term}, #{plan.shapes[shape(shape)]}, mut #{variable}) != 0",
       inner: nil,
       parts:
-        fields |> Enum.with_index() |> Enum.map(fn {f, i} -> {f.type, "#{variable}[#{i}]"} end)
+        fields |> Enum.with_index() |> Enum.map(fn {f, i} -> {f.type, "#{variable}[#{i}]"} end),
+      steps: Enum.map(fields, &{:field, &1.atom})
     }
   end
 
@@ -401,7 +448,7 @@ defmodule Hemoplague.Codegen do
     do:
       fields
       |> Enum.zip(value_names(fields))
-      |> Enum.map_join(", ", fn {f, v} -> "#{f.name}: #{v}" end)
+      |> Enum.map_join(", ", fn {f, v} -> "r##{f.name}: #{v}" end)
 
   defp returner(type, index, plan) do
     """
@@ -458,7 +505,7 @@ defmodule Hemoplague.Codegen do
     Enum.reduce(used, pattern, fn {name, type}, pattern ->
       if Type.resource?(type, plan.types),
         do: pattern,
-        else: String.replace(pattern, ~r/\b#{name}\b/, "_")
+        else: String.replace(pattern, ~r/\b#{name}\b(?!:)/, "_")
     end)
   end
 
@@ -571,7 +618,7 @@ defmodule Hemoplague.Codegen do
     let cells: Vec<u64> = Vec.filled<u64>(n.to_u64(), 0)
     Nif.list_items(env, term, mut cells)
     let out: Vec<#{Type.blood(type)}> = Vec.with_capacity<#{Type.blood(type)}>(cells.len())
-    for i in 0..cells.len() { out.push(#{decode(type, "cells[i]", plan)}) }
+    for i in 0..cells.len() { out.push(#{decode(type, "cells[i]", {:index, "i"}, plan)}) }
     out
     """
   end
@@ -584,7 +631,7 @@ defmodule Hemoplague.Codegen do
     let values: Vec<u64> = Vec.filled<u64>(n.to_u64(), 0)
     if Nif.map_entries(env, term, mut keys, mut values) == 0 { fail BadTerm {} }
     let out: #{Type.blood(type)} = Map.new<#{Type.blood(key)}, #{Type.blood(value)}>()
-    for i in 0..keys.len() { out.insert(#{decode(key, "keys[i]", plan)}, #{decode(value, "values[i]", plan)}) }
+    for i in 0..keys.len() { out.insert(#{decode(key, "keys[i]", {:key, "keys[i]"}, plan)}, #{decode(value, "values[i]", {:value, "keys[i]"}, plan)}) }
     // Two keys that are the same in Blood, such as floats rounded to f32.
     if out.len() != keys.len() { fail BadTerm {} }
     out
@@ -592,18 +639,19 @@ defmodule Hemoplague.Codegen do
   end
 
   defp decode_body({:option, type}, plan),
-    do: "if term == #{atom(plan, nil)} { .None } else { .Some(#{decode(type, "term", plan)}) }"
+    do:
+      "if term == #{atom(plan, nil)} { .None } else { .Some(#{decode(type, "term", nil, plan)}) }"
 
   defp decode_body({:tuple, types}, plan) do
     """
     let t: [u64; #{length(types)}] = [0; #{length(types)}]
     if Nif.get_tuple(env, term, mut t) == 0 { fail BadTerm {} }
-    (#{types |> Enum.with_index() |> Enum.map_join(", ", fn {type, i} -> decode(type, "t[#{i}]", plan) end)})
+    (#{types |> Enum.with_index() |> Enum.map_join(", ", fn {type, i} -> decode(type, "t[#{i}]", {:elem, i}, plan) end)})
     """
   end
 
   defp decode_body({:refined, name, base}, plan),
-    do: "#{name}.check(#{decode(base, "term", plan)}) ?? fail BadTerm {}"
+    do: "#{name}.check(#{decode(base, "term", nil, plan)}) ?? fail BadTerm {}"
 
   defp decode_body({:struct, name}, plan) do
     case plan.types[name] do
@@ -614,7 +662,7 @@ defmodule Hemoplague.Codegen do
         """
         let f: [u64; #{length(fields)}] = [0; #{length(fields)}]
         if Nif.get_shape(env, term, #{plan.shapes[shape(struct)]}, mut f) == 0 { fail BadTerm {} }
-        #{name} { #{decode_fields(fields, "f", plan)} }
+        #{name} { #{decode_fields(fields, "f", & &1, plan)} }
         """
     end
   end
@@ -630,7 +678,7 @@ defmodule Hemoplague.Codegen do
             "if term == #{tag} { return #{path} }\n"
 
           {:bare, type} ->
-            "try { return #{path}(#{decode(type, "term", plan)}) } catch { BadTerm {} => {} }\n"
+            "try { return #{path}(#{decode(type, "term", nil, plan)}) } catch { BadTerm {} => { Nif.right() } }\n"
 
           {:positional, types} ->
             size = length(types) + 1
@@ -638,7 +686,9 @@ defmodule Hemoplague.Codegen do
             values =
               types
               |> Enum.with_index(1)
-              |> Enum.map_join(", ", fn {type, i} -> decode(type, "t#{index}[#{i}]", plan) end)
+              |> Enum.map_join(", ", fn {type, i} ->
+                decode(type, "t#{index}[#{i}]", {:elem, i}, plan)
+              end)
 
             """
             let t#{index}: [u64; #{size}] = [0; #{size}]
@@ -651,7 +701,7 @@ defmodule Hemoplague.Codegen do
             if Nif.get_tuple(env, term, mut t#{index}) != 0 && t#{index}[0] == #{tag} {
                 let f: [u64; #{length(fields)}] = [0; #{length(fields)}]
                 if Nif.get_shape(env, t#{index}[1], #{plan.shapes[shape(fields)]}, mut f) == 0 { fail BadTerm {} }
-                return #{path} { #{decode_fields(fields, "f", plan)} }
+                return #{path} { #{decode_fields(fields, "f", &{:inside, &1}, plan)} }
             }
             """
         end
@@ -660,24 +710,27 @@ defmodule Hemoplague.Codegen do
     IO.iodata_to_binary([variants, "fail BadTerm {}"])
   end
 
-  defp decode_fields(fields, from, plan) do
+  defp decode_fields(fields, from, step, plan) do
     fields
     |> Enum.with_index()
     |> Enum.map_join(", ", fn {field, i} ->
-      "#{field.name}: #{decode(field.type, "#{from}[#{i}]", plan)}"
+      "r##{field.name}: #{decode(field.type, "#{from}[#{i}]", step.({:field, field.atom}), plan)}"
     end)
   end
 
   # Only after a scanner has accepted the term and C has locked the resource.
-  defp decode({:resource, name}, term, plan),
+  defp decode({:resource, name}, term, _, plan),
     do: "take#{plan.resources[name]}(Nif.resource(env, #{term}, #{plan.resources[name]}))"
 
-  defp decode({:list_view, :binary_view}, term, _), do: "dec_views(env, #{term})?"
+  defp decode({:list_view, :binary_view}, term, nil, _), do: "dec_views(env, #{term})?"
 
-  defp decode(type, term, plan) do
-    if helper?(type),
-      do: "dec#{plan.decoders[type]}(env, #{term})?",
-      else: "dec_#{type}(env, #{term})?"
+  defp decode(type, term, step, plan) do
+    code =
+      if helper?(type),
+        do: "dec#{plan.decoders[type]}(env, #{term})?",
+        else: "dec_#{type}(env, #{term})?"
+
+    placed(code, type, step, plan)
   end
 
   # Strings are converted in place and never by a helper: Blood would take the term for a view of
@@ -739,7 +792,7 @@ defmodule Hemoplague.Codegen do
         atom(plan, atom)
 
       %{fields: fields} = struct ->
-        values = Enum.map_join(fields, ", ", &encode(&1.type, "x.#{&1.name}", plan))
+        values = Enum.map_join(fields, ", ", &encode(&1.type, "x.r##{&1.name}", plan))
         "Nif.make_shape(env, #{plan.shapes[shape(struct)]}, [#{values}])"
     end
   end
@@ -771,7 +824,7 @@ defmodule Hemoplague.Codegen do
 
             pattern =
               Enum.map_join(Enum.zip(fields, names), ", ", fn {field, name} ->
-                "#{field.name}: #{name}"
+                "r##{field.name}: #{name}"
               end)
 
             values =
@@ -811,7 +864,7 @@ defmodule Hemoplague.Codegen do
         "Nif.make_binary(env, #{x})"
 
       :integer ->
-        "enc_integer(env, #{x})"
+        "enc_integer(env, #{x})?"
 
       :pid ->
         "beam.pid_raw(#{x})"
@@ -865,8 +918,52 @@ defmodule Hemoplague.Codegen do
   defp move(type, plan), do: if(Type.resource?(type, plan.types), do: "move ", else: "")
 
   defp export(native, index, plan) do
-    if Native.direct?(native), do: direct(native, index, plan), else: term(native, index, plan)
+    [
+      if(native.max_steps, do: limited(native, index, plan), else: ""),
+      if(Native.direct?(native), do: direct(native, index, plan), else: term(native, index, plan))
+    ]
   end
+
+  # Calls the user's function with a limit of steps. Without a limit, the export calls it itself.
+  defp limited(native, index, plan) do
+    names = names(native)
+
+    parameters =
+      Enum.map_join(Enum.zip(native.parameters, names), ", ", fn
+        {%{mode: :read, type: type}, name} -> "#{name}: #{Type.blood(type)}"
+        {%{mode: mode, type: type}, name} -> "#{mode} #{name}: #{Type.blood(type)}"
+      end)
+
+    {result, fails, try} =
+      case native do
+        %{fails?: true, result: {:result, ok, error}} ->
+          {ok, " fails { #{Type.blood(error)} }", "?"}
+
+        %{result: result} ->
+          {result, "", ""}
+      end
+
+    needs = Enum.map_join(native.needs, ", ", &service/1)
+    needs = if needs == "", do: "", else: " needs { #{needs} }"
+
+    """
+    @budget(max_steps: #{native.max_steps}) fn limited#{index}(#{parameters}) -> #{Type.blood(result)}#{needs}#{fails} {
+        #{plan.namespace}.#{raw(native.function)}(#{arguments(native, names)})#{try}
+    }
+    """
+  end
+
+  # What the export calls.
+  defp target(%{max_steps: nil} = native, _, plan),
+    do: "#{plan.namespace}.#{raw(native.function)}"
+
+  defp target(_, index, _), do: "limited#{index}"
+
+  # A name that may be a keyword. Blood gives names without the `r#`, and accepts it for all.
+  defp raw(name), do: String.replace(name, ~r/[^.]+\z/, "r#\\0")
+
+  defp service(:vm), do: "beam.Vm"
+  defp service({:sender, service, _}), do: service
 
   # Named with the exact types, so that the Blood compiler checks them against the function.
   defp direct(native, index, plan) do
@@ -878,7 +975,7 @@ defmodule Hemoplague.Codegen do
       end)
 
     "@export(\"hp_f#{index}\") pub fn f#{index}(#{parameters}) -> #{Type.blood(native.result)} { " <>
-      "#{plan.namespace}.#{native.function}(#{arguments(native, names)}) }\n"
+      "#{target(native, index, plan)}(#{arguments(native, names)}) }\n"
   end
 
   defp term(native, index, plan) do
@@ -906,7 +1003,7 @@ defmodule Hemoplague.Codegen do
             "let v#{name} = take#{plan.resources[resource]}(#{name})\n"
 
           _ ->
-            "let v#{name} = try { #{decode(type, name, plan)} } catch { BadTerm {} => return #{position} }\n"
+            "let v#{name} = try { #{decode(type, name, nil, plan)} } catch { BadTerm {} => return #{position} }\n"
         end
       end
 
@@ -922,7 +1019,7 @@ defmodule Hemoplague.Codegen do
       for {{parameter, name}, _} <- arguments,
           do: if(Type.direct?(parameter.type), do: name, else: "v" <> name)
 
-    call = "#{plan.namespace}.#{native.function}(#{arguments(native, values)})"
+    call = "#{target(native, index, plan)}(#{arguments(native, values)})"
 
     call =
       cond do
@@ -1021,11 +1118,7 @@ defmodule Hemoplague.Codegen do
         "std.sync.Shared.with(c#{a}) { v#{a} => #{inner} }"
       end)
 
-    needs =
-      Enum.map_join(native.needs, "", fn
-        :vm -> ", beam.Vm"
-        {:sender, service, _} -> ", #{service}"
-      end)
+    needs = Enum.map_join(native.needs, "", &(", " <> service(&1)))
 
     """
     fn body#{index}(env: u64, #{typed}mut out: u64) -> i32 needs { #{services(plan)}#{needs} } {
@@ -1137,11 +1230,16 @@ defmodule Hemoplague.Codegen do
     #{keys}static const struct { uint32_t module; bool exception; const uint32_t *keys; } hp_shapes[] = {
     #{for {{module, _}, index} <- Enum.with_index(shapes), do: "    {#{plan.atoms[module]}, #{exception?(module)}, keys#{index}},\n"}    {0, false, NULL}};
 
+    static const char *const hp_descriptions[] = {
+        #{Enum.map_join(ordered(plan.descriptions), ",\n    ", &string/1)}};
+
     #define HP_RESOURCES #{length(resources)}
     #{for index <- 0..(length(resources) - 1)//1, do: "extern void hp_drop#{index}(uint64_t);\nextern uint64_t hp_table#{index}(void);\n"}HP_UNUSED static uint64_t (*const hp_tables[HP_RESOURCES + 1])(void) = {
         #{for index <- 0..(length(resources) - 1)//1, do: "hp_table#{index}, "}NULL};
     static void (*const hp_drops[HP_RESOURCES + 1])(uint64_t) = {
         #{for index <- 0..(length(resources) - 1)//1, do: "hp_drop#{index}, "}NULL};
+    static const bool hp_steady[HP_RESOURCES + 1] = {
+        #{for name <- resources, do: "#{plan.types[name].steady?}, "}false};
     static const char *const hp_resource_names[HP_RESOURCES + 1] = {
         #{for name <- resources, do: "\"#{name}\", "}NULL};
 
@@ -1179,7 +1277,7 @@ defmodule Hemoplague.Codegen do
   end
 
   defp wrapper({native, index}, module, plan) do
-    label = "#{inspect(module)}.#{native.name}/#{Native.arity(native)}"
+    label = label(native, module)
     direct? = Native.direct?(native)
     arguments = native.parameters |> Enum.zip(names(native)) |> Enum.with_index()
 
@@ -1201,21 +1299,36 @@ defmodule Hemoplague.Codegen do
                     #{refuse}
             """
 
-          _ ->
-            if Type.direct?(type) do
-              {c, get} =
-                if type == :binary_view,
-                  do: {"ErlNifBinary", "binary"},
-                  else: {Type.c(type), type}
+          {:list_view, number} when is_number_type(number) ->
+            """
+                HP_NUMBERS #{name} = {0};
+                switch (hp_get_list_#{number}(env, argv[#{position}], &#{name}, "#{Type.describe(number)}")) {
+                case HP_READ:
+                    break;
+                case HP_REFUSED:
+                    #{refuses(position, label, Enum.at(messages, position))}
+                case HP_NO_MEMORY:
+                    return *outcome = HP_RAISE, enif_make_atom(env, "system_limit");
+                }
+            """
 
-              """
-                  #{c} #{name};
-                  if (!hp_get_#{get}(env, argv[#{position}], &#{name}))
-                      #{refuse}
-              """
-            else
-              []
-            end
+          :binary_view ->
+            """
+                ErlNifBinary #{name};
+                if (!hp_get_binary(env, argv[#{position}], &#{name}))
+                    #{refuse}
+            """
+
+          type when is_scalar(type) ->
+            """
+                #{Type.c(type)} #{name};
+                if (!hp_get_#{type}(env, argv[#{position}], &#{name}))
+                    #{refuse}
+            """
+
+          # Blood converts the others.
+          _ ->
+            []
         end
       end
 
@@ -1236,7 +1349,7 @@ defmodule Hemoplague.Codegen do
           """
               case #{position + 1}:
                   hp_forget(&call);
-                  #{raises("ArgumentError", string(Enum.at(messages, position)))}
+                  #{refuses(position, label, Enum.at(messages, position))}
           """
         end}    }
             if (hemoplague_last_trap_code() != 0) {
@@ -1270,6 +1383,8 @@ defmodule Hemoplague.Codegen do
                 #{raises("ArgumentError", string("#{label} was given the same resource twice"))}
             case HP_GONE:
                 #{gone}
+            case HP_ONLY_READ:
+                #{raises("ArgumentError", string("#{label} was given a resource that can only be read now: an earlier call trapped while reading it"))}
             }
         """
       else
@@ -1280,6 +1395,7 @@ defmodule Hemoplague.Codegen do
       Enum.map(arguments, fn {{%{type: type}, name}, position} ->
         case type do
           :binary_view -> "#{name}.data, #{name}.size"
+          {:list_view, number} when is_number_type(number) -> "#{name}.data, #{name}.size"
           {:resource, _} -> "(uint64_t)(uintptr_t)#{name}"
           _ -> if Type.direct?(type), do: name, else: "argv[#{position}]"
         end
@@ -1293,7 +1409,24 @@ defmodule Hemoplague.Codegen do
             int32_t status = hp_f#{index}(#{Enum.join(["(uint64_t)(uintptr_t)env"] ++ values ++ ["&result"], ", ")});
         """
 
-    # A trap loses every resource of the call. The exception comes first, because freeing them clears
+    # A result can have parts of these without a copy, see hp_find_part.
+    sources =
+      for {{%{type: :binary_view}, name}, position} <- arguments,
+          not direct?,
+          do: "{#{name}, argv[#{position}]}"
+
+    {borrow, unborrow} =
+      if sources == [],
+        do: {"", ""},
+        else:
+          {"""
+               const hp_source sources[] = {#{Enum.join(sources, ", ")}};
+               hp_borrowed.env = env;
+               hp_borrowed.sources = sources;
+               hp_borrowed.count = #{length(sources)};
+           """, "    hp_borrowed.count = 0;\n"}
+
+    # A trap loses the resources of the call, see `hp_lose`. The exception comes first, because freeing them clears
     # the record of the trap.
     lose = [
       if(direct?, do: "", else: "        hp_escape();\n"),
@@ -1312,7 +1445,9 @@ defmodule Hemoplague.Codegen do
       "    (void)argv; (void)outcome;\n",
       decode,
       lock,
+      borrow,
       call,
+      unborrow,
       "    int32_t trap = hemoplague_last_trap_code();\n",
       "    if (trap != 0) {\n        ERL_NIF_TERM raised = hp_trap_error(env, \"#{label}\", trap);\n",
       lose,
@@ -1334,11 +1469,20 @@ defmodule Hemoplague.Codegen do
     """
   end
 
-  defp entry(native, index, _, plan) do
+  defp entry(native, index, module, plan) do
     # Functions of plain numbers are the shortest calls, and the clock would double their time.
     timed? =
-      native.schedule == :normal and
-        not (Native.direct?(native) and :binary_view not in Enum.map(native.parameters, & &1.type))
+      native.schedule != :dirty_cpu and
+        not (Native.direct?(native) and Enum.all?(native.parameters, &(&1.type in Type.scalars())))
+
+    clock = "    ErlNifTime start = enif_monotonic_time(ERL_NIF_USEC);\n"
+
+    {start, warn} =
+      cond do
+        native.schedule == :dirty_cpu -> {"", ""}
+        timed? -> {clock, warning(native, index, module)}
+        true -> {"#ifdef HP_WARN_SLOW\n#{clock}#endif\n", warning(native, index, module)}
+      end
 
     retry =
       if held?(native, plan),
@@ -1348,16 +1492,39 @@ defmodule Hemoplague.Codegen do
         """,
         else: ""
 
+    move =
+      case native.schedule do
+        {:dirty_cpu, above: size} ->
+          """
+              if (enif_thread_type() == ERL_NIF_THR_NORMAL_SCHEDULER && hp_larger(env, argc, argv, #{size}u))
+                  return enif_schedule_nif(env, "#{native.name}", ERL_NIF_DIRTY_JOB_CPU_BOUND, nif_f#{index}, argc, argv);
+          """
+
+        _ ->
+          ""
+      end
+
     """
     static ERL_NIF_TERM nif_f#{index}(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     {
         enum hp_outcome outcome = HP_VALUE;
         (void)argc;
-    #{if timed?, do: "    ErlNifTime start = enif_monotonic_time(ERL_NIF_USEC);\n"}    ERL_NIF_TERM term = run_f#{index}(env, argv, &outcome);
-    #{if timed?, do: "    hp_report_time(env, start);\n"}#{retry}    return outcome == HP_RAISE ? enif_raise_exception(env, term) : term;
+    #{move}#{start}    ERL_NIF_TERM term = run_f#{index}(env, argv, &outcome);
+    #{if timed?, do: "    hp_report_time(env, start);\n"}#{warn}#{retry}    return outcome == HP_RAISE ? enif_raise_exception(env, term) : term;
     }
     """
   end
+
+  defp warning(native, index, module) do
+    """
+    #ifdef HP_WARN_SLOW
+        static atomic_uint slow_f#{index};
+        hp_warn_slow(env, start, &slow_f#{index}, "#{label(native, module)}");
+    #endif
+    """
+  end
+
+  defp label(native, module), do: "#{inspect(module)}.#{native.name}/#{Native.arity(native)}"
 
   defp finish(native, label, messages, gone, plan) do
     cases =
@@ -1365,7 +1532,7 @@ defmodule Hemoplague.Codegen do
           not Type.direct?(parameter.type) and not match?({:resource, _}, parameter.type) do
         """
             case #{position + 1}:
-                #{raises("ArgumentError", string(Enum.at(messages, position)))}
+                #{refuses(position, label, Enum.at(messages, position))}
         """
       end
 
@@ -1375,6 +1542,8 @@ defmodule Hemoplague.Codegen do
       """
           case -1:
               #{not_finite(label)}
+          case -7:
+              #{raises("ArithmeticError", "\"#{label} returned an integer that is too large for Erlang\"")}
           case -3:
               return *outcome = HP_RAISE, result;
       #{if plan.values?, do: """
@@ -1397,6 +1566,10 @@ defmodule Hemoplague.Codegen do
 
   defp raises(exception, message),
     do: "return *outcome = HP_RAISE, hp_error(env, \"Elixir.#{exception}\", #{message});"
+
+  defp refuses(position, label, message),
+    do:
+      "return *outcome = HP_RAISE, hp_argument_error(env, #{position + 1}, \"#{label}\", #{string(message)});"
 
   defp encode_c(type, label) when is_float_type(type) do
     """

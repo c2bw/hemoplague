@@ -40,7 +40,7 @@ defmodule Hemoplague do
     * `:discover` - whether to bind the public functions that no `native` names. By default, only if
       there is no `native` at all.
     * `:schedule` - the default of the option `:schedule` of `native/2`, `:normal`,
-      `:dirty_cpu` or `:thread`.
+      `:dirty_cpu`, `{:dirty_cpu, above: size}` or `:thread`.
     * `:structs` - a map from names of Blood structs to modules of Elixir structs, such as
       `%{"geo.Point" => MyApp.Point}`. Both must have the same fields. Other structs are maps.
       Exceptions work too.
@@ -65,12 +65,16 @@ defmodule Hemoplague do
       `clang` or `gcc` on the `PATH`.
       It can have arguments, such as `"clang --target=aarch64-linux-gnu"`.
     * `:target` - the system to build for, if it is not this one: `x86_64-linux-gnu`,
-      `x86_64-linux-musl`, `aarch64-linux-gnu` or `aarch64-linux-musl`. It needs `:cc`. The
+      `x86_64-linux-musl`, `aarch64-linux-gnu` or `aarch64-linux-musl`. It needs `:cc`, except
+      for the system that it runs on. The
       environment variable `HEMOPLAGUE_TARGET` does the same.
     * `:cpu` - the processor to build for, such as `"generic"`, `"native"` or `"x86-64-v3"`. By
       default, that of the environment variable `BLOOD_CPU`, then what Blood chooses, which on
       x86-64 needs AVX2. `mix hemoplague.precompile` has a default of its own, see the
       [guide](precompiled.html#processors).
+    * `:warn_slow` - whether a native writes a warning to the log when it has held a normal
+      scheduler for more than a millisecond in three calls. By default, it does in all environments
+      but `:prod`. Mix compiles dependencies in `:prod`, and precompiled libraries never warn.
     * `:build` - `true` to build libraries here even if there are precompiled ones. The environment
       variable `HEMOPLAGUE_BUILD=1` does the same.
     * `:allow_untested_blood` - `true` to build with a version of Blood that this version of
@@ -112,6 +116,17 @@ defmodule Hemoplague do
       function that can take longer than a millisecond. `:thread` runs it on a thread of its own
       and returns a `Hemoplague.Job` at once, for work that takes seconds. The default is that of
       `use Hemoplague`, which is `:normal`.
+
+      `{:dirty_cpu, above: size}` uses a dirty scheduler only for large calls, which saves small
+      ones a few microseconds. The size of a call is that of its arguments added up: the bytes of a
+      binary, and the number of elements of a list or map. Binaries directly in a list count with
+      their bytes, too. Anything deeper does not count. A binary that does not start at a whole
+      byte, as after matching `<<_::1, rest::bits>>`, is copied to measure it, so use `:dirty_cpu`
+      if you pass large ones.
+    * `:max_steps` - the number of steps after which a call traps with the kind
+      `:step_budget_exceeded`, for code that could run for ever or recurse too deeply. A step is
+      a small operation, and a round of a short loop takes some 10 to 30, so leave ample room and
+      try it with your largest input. Converting arguments and results takes no steps.
     * `:raise` - `true` for functions with a `Result` or `fails`: they return the value alone, and
       raise the error. An error that is an Elixir exception, see `:structs`, is raised as such, and
       any other as an `ErlangError`.
@@ -219,6 +234,17 @@ defmodule Hemoplague do
     declared = env.module |> Module.get_attribute(:hemoplague_natives) |> Enum.reverse()
     discover? = if options.discover == nil, do: declared == [], else: options.discover
     found = if discover?, do: discover!(library, declared, options.schedule, env), else: []
+
+    # A NIF replaces all clauses of a function with its name and arity.
+    for native <- found, Module.defines?(env.module, {native.name, Native.arity(native)}) do
+      fail!(
+        env,
+        "#{inspect(env.module)} defines #{native.name}/#{Native.arity(native)}, and so does " <>
+          "#{library.namespace}.#{native.function}. Rename yours, or give the native another " <>
+          "name with `discover: true` and `native :other_name, function: \"#{native.function}\"`"
+      )
+    end
+
     natives = declared ++ found
     if natives == [], do: fail!(env, "#{inspect(env.module)} declares no native")
     check_duplicates!(natives)
@@ -353,8 +379,8 @@ defmodule Hemoplague do
 
     schedule = Keyword.get(opts, :schedule, :normal)
 
-    if schedule not in Native.schedules() do
-      fail!(env, ":schedule must be :normal, :dirty_cpu or :thread, got: #{inspect(schedule)}")
+    if not Native.schedule?(schedule) do
+      fail!(env, ":schedule must be #{Native.schedules()}, got: #{inspect(schedule)}")
     end
 
     if opts[:discover] not in [nil, true, false] do

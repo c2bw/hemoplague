@@ -279,7 +279,7 @@ iex> MyApp.Counter.finish(counter)
 - Arguments and results can contain resources: in a `Vec`, `Option`, tuple, struct, enum, or the success of a `Result`. They cannot be in a `Map`, a message, an error, a view or an `:untagged` enum. A call gets the resources inside an argument alone, also if it only reads them, and `move` consumes them all.
 - The number of resources is limited only by memory.
 - Threads must be able to share what a resource contains. For state that readers change, use the types of `std.sync`, such as `std.sync.Atomic`.
-- A [trap](safety.md#what-a-trap-costs) loses every resource of the call.
+- A [trap](safety.md#what-a-trap-costs) loses the resources that the call could change. Those that it only read can still be read, but no longer changed or consumed.
 
 ## What is copied
 
@@ -315,7 +315,47 @@ iex> MyApp.Columns.sums([<<1, 2, 3>>, <<>>, <<250, 10>>])
 
 `Vec<Vec<u8>>` copies each binary instead. Use it if your code changes them or keeps them in a resource. Views cannot be kept: the Blood compiler refuses a resource that contains one.
 
-All other terms are converted: `Vec<u8>`, strings, lists and so on are built in Blood's memory for the call and freed after it. Results are copied into the heap of the process. A function may return a view, such as `view str` or `[T]`, to save a copy in Blood.
+A parameter that is a slice of numbers, such as `[f64]` or `[i32]`, gets a list in one block of memory that Hemoplague fills before your code runs. Prefer it to `Vec<f64>`, unless your code changes or keeps the numbers: a list of a million floats arrives in 13 instead of 33 ms, and a trap does not leak it.
+
+All other terms are converted: `Vec<u8>`, strings, lists and so on are built in Blood's memory for the call and freed after it. Results are copied into the heap of the process, except for parts of an argument, see below. A function may return a view, such as `view str` or `[T]`, to save a copy in Blood.
+
+### Parts of an argument
+
+A `[u8]` in a result that lies inside of a `[u8]` argument is not copied either. Elixir gets a part of the original binary, as from `binary_part/3`. This works at any place in a result, such as in a list, a tuple or a struct:
+
+```blood
+// native/lines.blood
+namespace lines
+
+pub fn split(text: [u8]) -> Vec<[u8]> {
+    let lines: Vec<[u8]> = []
+    let start: u64 = 0
+    for i in 0..text.len() {
+        if text[i] == 10 { lines.push(move text[start..i]); start = i + 1 }
+    }
+    lines.push(move text[start..text.len()])
+    lines
+}
+```
+
+```elixir
+# lib/my_app/lines.ex
+defmodule MyApp.Lines do
+  use Hemoplague, source: "native/lines.blood"
+end
+```
+
+```elixir
+iex> MyApp.Lines.split("one\ntwo")
+["one", "two"]
+iex> [line, _] = MyApp.Lines.split(String.duplicate("x", 100) <> "\n" <> String.duplicate("y", 900))
+iex> {byte_size(line), :binary.referenced_byte_size(line)}
+{100, 1001}
+```
+
+A part keeps the whole binary in memory for as long as you hold it. If you keep a small part of a large binary for long, copy it with `:binary.copy/1`. Parts of up to 64 bytes are always copied, as that takes no more memory than a reference.
+
+Parts of a `str` argument or of the binaries in a `[[u8]]`, and those in a message, are copied.
 
 ## Floats
 

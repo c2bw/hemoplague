@@ -3,8 +3,8 @@ defmodule Hemoplague.TrapError do
   Raised when Blood code traps, for example on an integer overflow.
 
   A trap ends one call, and the library stays usable. Memory that the call had allocated at that
-  point is lost, and so are the resources given to it. Use `fails` in Blood for errors that you
-  expect.
+  point is lost, and so are the resources that it could change. Resources that it only read can
+  still be read. Use `fails` in Blood for errors that you expect.
 
   Fields:
 

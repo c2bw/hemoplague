@@ -10,7 +10,8 @@ fn dec_views(env: u64, term: u64) -> Vec<[u8]> needs { Nif, std.Unsafe } fails {
     let out: Vec<[u8]> = Vec.with_capacity<[u8]>(cells.len())
     for i in 0..cells.len() {
         let slot = Nif.binary_view(env, cells[i])
-        if slot == 0 { fail BadTerm {} }
+        // The first description is that of a binary.
+        if slot == 0 { Nif.wrong_at(env, 0, i, 0); fail BadTerm {} }
         out.push(std.ffi.Ptr.from_raw<[u8]>(slot).read_at(0))
     }
     out

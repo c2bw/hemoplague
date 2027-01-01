@@ -49,6 +49,8 @@ extern service Nif {
     fn enter(resource: u64) -> u64 = "hp_term_enter";
     fn key(resource: u64) -> u64 = "hp_term_key";
     fn leave(resource: u64, key: u64) = "hp_term_leave";
+    fn wrong_at(env: u64, kind: u32, value: u64, expected: u32) = "hp_term_wrong_at";
+    fn right() = "hp_term_right";
 }
 
 struct BadTerm {}

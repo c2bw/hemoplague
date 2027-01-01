@@ -6,7 +6,7 @@ A NIF runs inside the VM. If it crashes, every process on that node is gone. Thi
 
 | Event | Result |
 | --- | --- |
-| Wrong type or value of an argument | `ArgumentError`, before Blood runs |
+| Wrong type or value of an argument | `ArgumentError` with the place, such as `at .points[3].x`, before your code runs |
 | Integer overflow, division by zero, index out of bounds, failed `assert`, `requires` or `ensures` | `Hemoplague.TrapError` |
 | An allocation that the system refuses | `Hemoplague.TrapError` with the kind `:arena_out_of_memory` |
 | NaN or infinity as a result | `ArithmeticError` |
@@ -19,19 +19,26 @@ Blood's runtime itself recovers from a trap. Each exported function is a boundar
 
 A trap is for bugs. Use `fails` for errors that you expect: it cleans up, costs nothing and arrives as `{:error, reason}`.
 
-- **Memory leaks.** Blood does not free what the call had allocated when it trapped, including converted arguments. We measured this without the VM, too. A function of numbers and `[u8]` that allocates nothing loses nothing. One that got a list of 10 KB loses more than 10 KB, every time.
-- **Resources are lost.** Every resource given to the call is gone, also those inside lists and other types, and even if the call only read it. Later calls with it raise `ArgumentError`. The memory that it held leaks. Calls that were reading it at the same time finish normally.
+- **Memory leaks.** Blood does not free what the call had allocated when it trapped, including converted arguments. We measured this without the VM, too. A function of numbers, `[u8]` and lists of numbers such as `[f64]` that allocates nothing loses nothing. One that got 10 KB as a `Vec` loses more than 10 KB, every time.
+- **Resources that the call could change are lost**, as they may be half changed. If a parameter with `mut` or `move` is a resource, or if resources are inside a list or another type, all resources of the call are gone. Later calls with them raise `ArgumentError`. The memory that they held leaks.
+- **Resources that the call only read can still be read**, by any number of calls. Calls that want to change or consume them, or that get them inside a list or another type, raise `ArgumentError`, because the call that trapped never gives its share back. For the same reason the memory leaks once the last reference is gone. Build a new resource when you can. Calls that were reading at the same time finish normally.
+
+  This needs a value that readers cannot change. Hemoplague knows that of numbers, `bool`, `char`, `str`, `Vec`, `Option`, `Map`, `Result`, `BigInt`, the types of `beam`, and your own structs and enums of these. A resource that contains anything else, at any depth, is lost after every trap: types of `std.sync`, functions, generic structs, and other types of the standard library such as `std.Set`.
 
 ## What is not recovered
 
 These end the VM, and no `rescue` helps:
 
 - **Exhausting the stack.** Blood does not check its depth. In our test, 100,000 nested calls of a small function crashed the VM, on normal and dirty schedulers. A dirty scheduler has a stack of only 320 KB by default. Do not recurse to a depth that depends on input; use a loop. A `beam.Value` from Elixir has at most 64 levels, so recursion over one is fine if each step needs little of the stack.
+
+  If you cannot avoid deep recursion, give it more room. The flag `+sssdcpu 8192` of Erlang, in `vm.args` or `ELIXIR_ERL_OPTIONS`, raises the stack of each dirty CPU scheduler from 320 KB to 64 MB, and `schedule: :thread` has 8 MB without a flag. In our test, a small function that crashed a dirty scheduler at 20,000 nested calls then ran with 1,000,000 on the larger stack, and with 200,000 on a thread. This moves the limit and does not remove it.
 - **Traps that Blood marks as fatal**, when its runtime finds its own state corrupt. The VM exits with status 101.
 - **Bugs in the Blood compiler or runtime.** Both are pre-alpha.
 - **The kernel's out-of-memory killer.** Linux often grants memory that it does not have, so a large allocation may succeed and kill the VM later.
 
 An endless loop does not crash anything, but it occupies a scheduler thread forever. Killing the process that made the call does not stop it. Code that can run for long should ask `beam.Vm.cancelled()` in its loops and return.
+
+For both problems, `native :parse, max_steps: 10_000_000` sets a limit. Blood counts the small operations of the call, and a `Hemoplague.TrapError` of the kind `:step_budget_exceeded` ends it when they are used up. With a limit that is low enough, a recursion ends before the stack does. Some 10 to 30 steps are one round of a short loop, so try the limit with your largest input. It costs a few percent of time, and [as much memory as any trap](#what-a-trap-costs).
 
 If you cannot accept these risks, run the code in another OS process, for example behind a Port. Hemoplague does not do this for you yet.
 
@@ -49,6 +56,7 @@ A native can only compute a result from its arguments and change the resources a
 ## Memory
 
 - A `[u8]` argument is borrowed for one call, and so are the binaries of a `[[u8]]`. No pointer to them is kept, and the Blood compiler refuses a resource that contains such a view.
+- A result can be a part of a `[u8]` argument without a copy. It then keeps the whole binary in memory, as a part from `binary_part/3` does, see [types](types.md#parts-of-an-argument).
 - All other arguments and results are copied, see [types](types.md#what-is-copied).
 - A resource is freed by the process whose garbage collection finds the last reference gone, on its scheduler. Freeing a large structure takes time. A small reference can hold much memory that the garbage collector does not see, so consume large resources with `move` when you are done.
 - Each scheduler thread keeps a block of scratch memory for later calls into the same library, and frees it when the thread exits.
@@ -59,6 +67,10 @@ A native can only compute a result from its arguments and change the resources a
 A NIF on a normal scheduler blocks all other processes there until it returns. Keep such calls below a millisecond. Give everything else, including all work that grows with its input, `schedule: :dirty_cpu`.
 
 A dirty call costs a few microseconds more, 4 instead of 0.4 for a small function on our machine. There are as many dirty CPU schedulers as processors, so long calls can still make each other wait. There is no `:dirty_io`, as Blood code cannot do I/O here.
+
+If most calls are small, `schedule: {:dirty_cpu, above: 10_000}` saves them this time: only calls whose arguments have more bytes and elements than that move to a dirty scheduler. Measure to find the size that takes about a millisecond.
+
+In development and tests, a native that has held a normal scheduler for more than a millisecond in three calls says so in the log, once. See `:warn_slow` in the configuration of `Hemoplague`.
 
 `schedule: :thread` keeps schedulers free altogether. Each call gets a thread with a stack of 8 MB. The operating system then shares the processors between those threads and the VM, so many busy jobs slow down everything. A job that uses a resource keeps its lock until it ends. Stopping the VM does not wait for jobs.
 

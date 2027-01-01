@@ -7,10 +7,18 @@ defmodule Hemoplague.Signature do
   #
   # `Hemoplague.Library` gives them a meaning.
 
-  @token ~r/\s*(->|\.\.\.|r?#?[A-Za-z_][A-Za-z0-9_.]*|[0-9][A-Za-z0-9_.]*|"(?:[^"\\]|\\.)*"|\S)/
+  @token ~r/\s*(->|r(#+)".*?"\2|\.\.\.|r?#?[A-Za-z_][A-Za-z0-9_.]*|[0-9][A-Za-z0-9_.]*|"(?:[^"\\]|\\.)*"|\S)/s
 
   @doc "Parses `pub fn name(parameters) -> result needs { .. } fails { .. }`."
   def function(text) do
+    parse(text)
+  rescue
+    # New syntax must not keep the other functions from Elixir.
+    _ in [FunctionClauseError, CaseClauseError, MatchError, ArgumentError] ->
+      {:error, "has a signature that Hemoplague cannot read: #{text}"}
+  end
+
+  defp parse(text) do
     tokens = tokens(text)
     [_name | rest] = tokens |> Enum.drop_while(&(&1 != "fn")) |> tl()
 
@@ -74,7 +82,10 @@ defmodule Hemoplague.Signature do
   end
 
   # A default value is any expression. Its end is the next comma or parenthesis outside brackets.
-  defp skip_default([token | _] = rest, 0) when token in [",", ")"], do: rest
+  # A comma can also be one between type arguments, as in `Map.new<str, i64>()`.
+  defp skip_default([")" | _] = rest, 0), do: rest
+  defp skip_default([",", _, ":" | _] = rest, 0), do: rest
+  defp skip_default([",", mode, _, ":" | _] = rest, 0) when mode in ["mut", "move"], do: rest
 
   defp skip_default([t | rest], depth) when t in ["(", "[", "{"],
     do: skip_default(rest, depth + 1)

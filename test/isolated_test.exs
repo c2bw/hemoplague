@@ -212,7 +212,7 @@ defmodule Hemoplague.IsolatedTest do
     assert status == 0
     assert output =~ "the native library of Hemoplague.Test.Calc could not be loaded. load_failed"
     # The words of the system, on Linux and on macOS.
-    assert output =~ ~r/cannot open shared object file|dlopen\(/
+    assert output =~ ~r/cannot open shared object file|Error loading shared library|dlopen\(/
   end
 
   defp vm(code, ebin \\ @ebin) do

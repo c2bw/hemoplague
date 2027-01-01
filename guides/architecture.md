@@ -62,7 +62,7 @@ Only the two exception modules are used at runtime.
 
 **Signatures come from the compiler.** We ask it once per change of a source and keep the answer in `_build`. Parsing Blood ourselves would mean to follow a language that changes with every release.
 
-**Resources live in `Shared` cells.** Blood hides the pointers of its values, so something on its side must own them. One slot for each value would limit a library to 65,536 resources. Instead, a slot holds a `std.SlotMap` of `std.sync.Shared` cells, and the resource in the VM knows its key. A read takes a share of the cell, which costs an atomic increment, and then works without any table. A call with `mut` or `move` takes the value out and may put it back. No user code runs while a table is in use, so a trap cannot block one. There are 32 tables for each type to keep threads apart.
+**Resources live in `Shared` cells.** Blood hides the pointers of its values, so something on its side must own them. One slot for each value would limit a library to 65,536 resources. Instead, a slot holds a `std.SlotMap` of `std.sync.Shared` cells, and the resource in the VM knows its key. A read takes a share of the cell, which costs an atomic increment, and then works without any table. A call with `mut` or `move` takes the value out and may put it back. No user code runs while a table is in use, so a trap cannot block one. A reader that traps leaks its share of the cell: the others can go on reading, but nobody can take the value out again, which the resource then remembers. There are 32 tables for each type to keep threads apart.
 
 **A read/write lock in C for each resource.** Blood has no lock that we could wait for without blocking a scheduler. With ours, `enif_schedule_nif` moves the wait to a dirty scheduler. Compared to one call at a time, 24 processes that each copied 1,000 strings from one resource took 6 instead of 118 µs per call. Very short reads of one resource by many processes became slower, 2.8 instead of 1.9 µs, as they compete for the lock itself.
 
@@ -86,9 +86,13 @@ Only the two exception modules are used at runtime.
 
 **Jobs have a thread each.** A pool would let a few long jobs keep all others waiting. The limit is 1,024 at a time in each library. Arguments are copied to an environment of the job, and large binaries are shared.
 
-**Results are copied.** We tried binaries that point into Blood's memory. They were slower up to 1 MB and only about 20% faster from 4 MB, which was not worth a second kind of memory to manage.
+**Parts of an argument are found by their address.** A `[u8]` in a result that lies inside of a `[u8]` argument becomes a sub-binary of it. Hemoplague compares addresses in C when it makes a binary, so Blood code needs no annotation and no offsets, and the same address always means the same bytes. Only the environment of the call may refer to its arguments, so messages get copies. Parts of up to 64 bytes are copied, as a reference takes about as much memory and would keep the argument alive. Splitting 20 MB into lines of 100 bytes takes 25 instead of 46 ms, and a part of 64 MB less than 1 µs instead of 14 ms.
 
-**Calls report their time.** A call on a normal scheduler tells the VM how much of its time slice it used. Functions of plain numbers do not, as reading the clock would double their time.
+**C reads lists of numbers.** A parameter like `[f64]` crosses the C interface as a pointer and a length. C fills one block from the list and frees it when the call ends, also after a trap. This takes one call from Blood into C less for each element: 13 instead of 33 ms for a million floats.
+
+**Other results are copied.** We tried binaries that point into Blood's memory. They were slower up to 1 MB and only about 20% faster from 4 MB, which was not worth a second kind of memory to manage.
+
+**Calls report their time.** A call on a normal scheduler tells the VM how much of its time slice it used. Functions of plain numbers do not, as reading the clock would double their time. Outside of production they still do, for the [warning](safety.md#schedulers) about slow natives, so measure small functions with `MIX_ENV=prod`.
 
 **Permissions are decided in the generated package.** If the source is a Blood package, its own manifest is used, with `beam` added to `deps` if the code uses it, as `blood pkg lock` would refuse a manifest that names it. It cannot widen anything, because the generated package depends on it with `caps: []` and without `allow_ffi`, and Blood checks that chain. Since 0.0.26 a package must list every package whose types it uses, so the generated one lists all that are in `package.lock`, also with `caps: []`.
 

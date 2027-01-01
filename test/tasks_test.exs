@@ -51,4 +51,32 @@ defmodule Hemoplague.TasksTest do
       assert output =~ "Compiling Blood"
     end
   end
+
+  if :os.type() == {:unix, :darwin} do
+    test "precompiled libraries are for one version of macOS", %{tmp_dir: tmp_dir} do
+      app = Consumer.create!(tmp_dir)
+
+      Consumer.write!(app, "lib/consumer.ex", """
+      defmodule Consumer do
+        use Hemoplague, source: "native", precompiled: "http://localhost/none"
+      end
+      """)
+
+      # A build of the same source for another version is there already.
+      assert {_, 0} = Consumer.mix(app, ["compile"], [{"MACOSX_DEPLOYMENT_TARGET", "14.0"}])
+
+      assert {output, 0} = Consumer.mix(app, ["hemoplague.precompile", "--output", "out"])
+      work = Path.join(app, "_build/dev/lib/consumer/hemoplague/Consumer")
+      assert File.regular?(Path.join(work, "nif.so")), output
+
+      for file <- ["nif.so", "libblood.a"] do
+        {text, 0} = System.cmd("otool", ["-l", Path.join(work, file)])
+
+        versions =
+          ~r/\bminos (\S+)/ |> Regex.scan(text, capture: :all_but_first) |> List.flatten()
+
+        assert {file, Enum.uniq(versions)} == {file, ["15.0"]}
+      end
+    end
+  end
 end

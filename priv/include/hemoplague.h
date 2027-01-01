@@ -68,6 +68,66 @@ HP_UNUSED static void hp_report_time(ErlNifEnv *env, ErlNifTime start)
         enif_consume_timeslice(env, percent > 100 ? 100 : (int)percent);
 }
 
+/* Only in development, see the setting :warn_slow. */
+#ifdef HP_WARN_SLOW
+#include <stdatomic.h>
+
+/* Writes to the log when a native has held a normal scheduler for more than a millisecond for the
+ * third time. One slow call may only mean that the machine was busy. The process `logger` takes
+ * such messages from the VM itself. */
+HP_UNUSED static void hp_warn_slow(ErlNifEnv *env, ErlNifTime start, atomic_uint *calls,
+                                   const char *function)
+{
+    ErlNifTime time = enif_monotonic_time(ERL_NIF_USEC) - start;
+    ErlNifPid logger;
+    char text[512];
+
+    if (time <= 1000 || enif_thread_type() != ERL_NIF_THR_NORMAL_SCHEDULER ||
+        atomic_fetch_add(calls, 1) != 2 ||
+        !enif_whereis_pid(env, enif_make_atom(env, "logger"), &logger))
+        return;
+    enif_snprintf(text, sizeof(text),
+                  "%s has held a normal scheduler for more than 1 ms in three calls, the last time "
+                  "for %lu.%lu ms. Other processes have to wait meanwhile. Consider the option "
+                  "schedule: :dirty_cpu of `native`, or {:dirty_cpu, above: size} if only large "
+                  "arguments take long. To turn this off: config :hemoplague, warn_slow: false",
+                  function, (unsigned long)(time / 1000), (unsigned long)(time % 1000 / 100));
+    ERL_NIF_TERM meta = enif_make_new_map(env);
+    enif_make_map_put(env, meta, enif_make_atom(env, "time"),
+                      enif_make_int64(env, enif_time_offset(ERL_NIF_USEC) +
+                                               enif_monotonic_time(ERL_NIF_USEC)), &meta);
+    enif_send(env, &logger, NULL,
+              enif_make_tuple5(env, enif_make_atom(env, "log"), enif_make_atom(env, "warning"),
+                               enif_make_string(env, "~ts", ERL_NIF_LATIN1),
+                               enif_make_list1(env, hp_binary(env, text)), meta));
+}
+#endif
+
+/* Whether the sizes of the arguments add up to more than `limit`: the bytes of binaries, also of
+ * those directly in a list, and the number of elements in lists and maps. Stops counting there. */
+HP_UNUSED static bool hp_larger(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[], uint64_t limit)
+{
+    uint64_t total = 0;
+    for (int i = 0; i < argc && total <= limit; i++) {
+        ErlNifBinary binary;
+        ERL_NIF_TERM head, tail = argv[i];
+        size_t size;
+        if (enif_is_binary(env, argv[i])) {
+            if (enif_inspect_binary(env, argv[i], &binary))
+                total += binary.size;
+        } else if (enif_get_map_size(env, argv[i], &size)) {
+            total += size;
+        } else {
+            while (total <= limit && enif_get_list_cell(env, tail, &head, &tail)) {
+                total++;
+                if (enif_is_binary(env, head) && enif_inspect_binary(env, head, &binary))
+                    total += binary.size;
+            }
+        }
+    }
+    return total > limit;
+}
+
 static ERL_NIF_TERM hp_exception(ErlNifEnv *env, const char *module, ERL_NIF_TERM *keys,
                                  ERL_NIF_TERM *values, size_t count)
 {
@@ -89,6 +149,40 @@ HP_UNUSED static ERL_NIF_TERM hp_error(ErlNifEnv *env, const char *module, const
     return hp_exception(env, module, keys, values, 3);
 }
 
+/* Where in an argument a wrong term is, such as `.points[3].x`, and what it must be instead. Empty if
+ * it is the argument itself. Written from the inside to the outside, only after a term was refused. */
+static _Thread_local char hp_place[160];
+static _Thread_local const char *hp_expected;
+
+/* `step` is how to get from a term to the one inside that `hp_place` starts from. */
+HP_UNUSED static void hp_wrong_at(const char *step, const char *expected)
+{
+    char rest[sizeof(hp_place)];
+    if (hp_place[0] == '\0')
+        hp_expected = expected;
+    memcpy(rest, hp_place, sizeof(rest));
+    enif_snprintf(hp_place, sizeof(hp_place), "%s%s", step, rest);
+    if (strlen(step) + strlen(rest) >= sizeof(hp_place))
+        memcpy(hp_place + sizeof(hp_place) - 4, "...", 4);
+}
+
+/* The ArgumentError for an argument. `message` describes the whole of it. */
+HP_UNUSED static ERL_NIF_TERM hp_argument_error(ErlNifEnv *env, int position, const char *function,
+                                                const char *message)
+{
+    if (hp_place[0] == '\0')
+        return hp_error(env, "Elixir.ArgumentError", message);
+
+    size_t size = sizeof(hp_place) + strlen(function) + strlen(hp_expected) + 64;
+    char *text = enif_alloc(size);
+    enif_snprintf(text, size, "argument %d of %s at %s must be %s", position, function, hp_place,
+                  hp_expected);
+    hp_place[0] = '\0';
+    ERL_NIF_TERM error = hp_error(env, "Elixir.ArgumentError", text);
+    enif_free(text);
+    return error;
+}
+
 /* The names behind Blood's trap codes, from std/rt/mem.blood. */
 static const char *hp_trap_kind(int32_t code)
 {
@@ -107,6 +201,7 @@ static const char *hp_trap_kind(int32_t code)
 HP_UNUSED static ERL_NIF_TERM hp_trap_error(ErlNifEnv *env, const char *function, int32_t code)
 {
     ERL_NIF_TERM keys[6], values[6];
+    hp_place[0] = '\0';
     keys[2] = enif_make_atom(env, "function");
     values[2] = hp_binary(env, function);
     keys[3] = enif_make_atom(env, "kind");
@@ -117,6 +212,48 @@ HP_UNUSED static ERL_NIF_TERM hp_trap_error(ErlNifEnv *env, const char *function
     values[5] = hp_binary(env, hemoplague_last_trap_msg());
     return hp_exception(env, "Elixir.Hemoplague.TrapError", keys, values, 6);
 }
+
+/* ---- Lists of numbers, in one block that lives as long as the call ---- */
+
+typedef struct {
+    void *data;
+    size_t size;
+} hp_numbers;
+
+/* Runs when the variable goes out of scope, so also after a trap. */
+HP_UNUSED static void hp_free_numbers(hp_numbers *numbers)
+{
+    if (numbers->data != NULL)
+        enif_free(numbers->data);
+}
+#define HP_NUMBERS __attribute__((cleanup(hp_free_numbers))) hp_numbers
+
+enum hp_read { HP_READ, HP_REFUSED, HP_NO_MEMORY };
+
+/* Blood never gets NULL, also not for an empty list. */
+#define HP_GET_NUMBERS(name, type)                                                       \
+    HP_UNUSED static enum hp_read hp_get_list_##name(ErlNifEnv *env, ERL_NIF_TERM list,  \
+                                                     hp_numbers *out, const char *expected) \
+    {                                                                                    \
+        unsigned length;                                                                 \
+        ERL_NIF_TERM head, tail = list;                                                  \
+        if (!enif_get_list_length(env, list, &length))                                   \
+            return HP_REFUSED;                                                           \
+        type *data = enif_alloc(((size_t)length + 1) * sizeof(type));                    \
+        if (data == NULL)                                                                \
+            return HP_NO_MEMORY;                                                         \
+        out->data = data;                                                                \
+        out->size = length;                                                              \
+        for (unsigned i = 0; enif_get_list_cell(env, tail, &head, &tail); i++) {         \
+            if (!hp_get_##name(env, head, &data[i])) {                                   \
+                char step[16];                                                           \
+                enif_snprintf(step, sizeof(step), "[%u]", i);                            \
+                hp_wrong_at(step, expected);                                             \
+                return HP_REFUSED;                                                       \
+            }                                                                            \
+        }                                                                                \
+        return HP_READ;                                                                  \
+    }
 
 /* ---- Arguments: false means the term does not fit the type exactly ---- */
 
@@ -163,6 +300,16 @@ HP_UNUSED static bool hp_get_f32(ErlNifEnv *env, ERL_NIF_TERM term, float *out)
     *out = (float)value;
     return isfinite(*out);
 }
+
+HP_GET_NUMBERS(i8, int8_t)
+HP_GET_NUMBERS(i16, int16_t)
+HP_GET_NUMBERS(i32, int32_t)
+HP_GET_NUMBERS(i64, int64_t)
+HP_GET_NUMBERS(u16, uint16_t)
+HP_GET_NUMBERS(u32, uint32_t)
+HP_GET_NUMBERS(u64, uint64_t)
+HP_GET_NUMBERS(f32, float)
+HP_GET_NUMBERS(f64, double)
 
 HP_UNUSED static bool hp_get_bool(ErlNifEnv *env, ERL_NIF_TERM term, bool *out)
 {
