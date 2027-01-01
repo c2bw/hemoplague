@@ -9,6 +9,9 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 - `schedule: {:dirty_cpu, above: 10_000}` uses a dirty scheduler only for calls with large arguments.
 - The `ArgumentError` for a wrong value inside of an argument says where it is, such as `argument 1 of MyApp.Geo.area/1 at .points[3].x must be a float (f64)`.
 - Lists for parameters such as `[f64]` and `[i32]` arrive up to 2.5 times as fast, and a trap no longer leaks them.
+- Hemoplague builds on Alpine Linux with the package `gcompat`.
+- `mix hemoplague.precompile` on a Mac builds for macOS 15 and later, also on a newer system. `MACOSX_DEPLOYMENT_TARGET` changes that.
+- Two builds of a project at once, which Mix 1.17 allows, no longer fail.
 - After a trap in a call that only read a resource, other calls can still read it. Before, it was lost. Resources that contain a type of `std.sync` or a function still are.
 - In development and tests, a native writes a warning to the log when it has held a normal scheduler for more than a millisecond in three calls. `config :hemoplague, warn_slow: false` turns this off.
 - The safety guide says how to enlarge the stack of dirty schedulers.

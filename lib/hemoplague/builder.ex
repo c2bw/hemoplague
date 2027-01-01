@@ -457,6 +457,7 @@ defmodule Hemoplague.Builder do
       toolchain.cc.banner,
       to_string(toolchain.target),
       to_string(toolchain.cpu),
+      to_string(toolchain.macos),
       to_string(toolchain.warn_slow),
       toolchain.include,
       to_string(:erlang.system_info(:system_architecture)),

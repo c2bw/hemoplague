@@ -199,13 +199,13 @@ iex> Hemoplague.Job.await(job)
 | | Supported |
 | --- | --- |
 | Blood | 0.0.30 (recommended), 0.0.29, 0.0.28, 0.0.27, 0.0.26, 0.0.25 and 0.0.23 |
-| System | Linux with glibc on x86-64 and arm64, macOS on Apple silicon |
+| System | Linux on x86-64 and arm64, macOS 15 or later on Apple silicon |
 | Elixir | 1.17 or later, with OTP 27 or later |
 
 - **A NIF can still crash the VM.** Recursion that exhausts the stack does, and so would a bug in Blood itself. Read the [safety guide](guides/safety.md) before you use this in production.
 - **Traps leak memory.** Blood does not free what a call had allocated when it trapped. Use `fails` for errors that you expect.
 - **Other versions of Blood are refused**, as a library could compile and then crash. `config :hemoplague, allow_untested_blood: true` skips the check, at your own risk.
-- **Alpine Linux** works with libraries that are [built elsewhere](guides/precompiled.md#building-for-another-system). Windows and Intel Macs are not supported.
+- **Alpine Linux** needs the packages `gcompat`, `libgcc`, `clang`, `lld`, `gcc` and `musl-dev` to build, and none of them to run. Windows and Intel Macs are not supported.
 
 ## Documentation
 

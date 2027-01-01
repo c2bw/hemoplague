@@ -95,6 +95,13 @@ defmodule Hemoplague.NumbersMemoryTest do
 
   # Of the whole operating system process, as Blood's memory is not the VM's.
   defp memory do
+    case File.read("/proc/self/statm") do
+      {:ok, pages} -> (pages |> String.split() |> Enum.at(1) |> String.to_integer()) * 4096
+      {:error, _} -> memory_from_ps()
+    end
+  end
+
+  defp memory_from_ps do
     {kilobytes, 0} = System.cmd("ps", ["-o", "rss=", "-p", System.pid()])
     (kilobytes |> String.trim() |> String.to_integer()) * 1024
   end

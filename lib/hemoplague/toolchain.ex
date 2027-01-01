@@ -22,6 +22,8 @@ defmodule Hemoplague.Toolchain do
          include: include,
          target: target,
          cpu: cpu(),
+         # Both Blood and the C compiler read it themselves.
+         macos: System.get_env("MACOSX_DEPLOYMENT_TARGET"),
          warn_slow: warn_slow?()
        }}
     end
@@ -30,13 +32,12 @@ defmodule Hemoplague.Toolchain do
   def platform do
     architecture = to_string(:erlang.system_info(:system_architecture))
 
-    if not String.contains?(architecture, "musl") and
-         architecture =~ ~r/\A((x86_64|aarch64)-.*linux|(aarch64|arm)-apple-darwin)/ and
+    if architecture =~ ~r/\A((x86_64|aarch64)-.*linux|(aarch64|arm)-apple-darwin)/ and
          :erlang.system_info(:wordsize) == 8 do
       :ok
     else
       {:error,
-       "Hemoplague builds on Linux with glibc on x86-64 and arm64, and macOS on Apple silicon, " <>
+       "Hemoplague builds on Linux on x86-64 and arm64, and macOS on Apple silicon, " <>
          "not #{architecture}"}
     end
   end
@@ -48,10 +49,10 @@ defmodule Hemoplague.Toolchain do
     case Application.get_env(:hemoplague, :target) ||
            presence(System.get_env("HEMOPLAGUE_TARGET")) do
       nil ->
-        {:ok, nil}
+        {:ok, musl()}
 
       target when target in @targets ->
-        if cc_configured(),
+        if cc_configured() || target == musl(),
           do: {:ok, target},
           else:
             {:error,
@@ -62,6 +63,16 @@ defmodule Hemoplague.Toolchain do
         {:error, "the target must be one of #{Enum.join(@targets, ", ")}, got: #{inspect(other)}"}
     end
   end
+
+  # Blood itself needs glibc, and would build for that by default, also on a system without it.
+  defp musl do
+    architecture = to_string(:erlang.system_info(:system_architecture))
+
+    if musl?(architecture),
+      do: "#{architecture |> String.split("-") |> hd()}-linux-musl"
+  end
+
+  defp musl?(architecture), do: architecture =~ "linux-musl"
 
   @doc "Blood's name for a target."
   def blood_target(target), do: String.replace(target, "-linux-", "-unknown-linux-")
@@ -249,7 +260,9 @@ defmodule Hemoplague.Toolchain do
       {output, status} -> {:error, "#{path} --version failed with status #{status}: #{output}"}
     end
   rescue
-    error in ErlangError -> {:error, "#{path} could not be run: #{Exception.message(error)}"}
+    error in ErlangError ->
+      hint = if musl(), do: ". Blood needs the packages gcompat and libgcc on Alpine Linux"
+      {:error, "#{path} could not be run: #{Exception.message(error)}#{hint}"}
   end
 
   defp presence(value) when value in [nil, ""], do: nil
