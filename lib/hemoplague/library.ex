@@ -545,7 +545,8 @@ defmodule Hemoplague.Library do
       {kind, name} when kind in [:struct, :enum] ->
         cond do
           types[name].kind == :unsupported -> types[name].reason
-          name in seen -> "the recursive type `#{name}`"
+          name in seen -> nil
+          reason = no_recursion(type, types) -> reason
           reason = inside.(name) -> reason
           bare_resource?(types[name], types) -> "a resource in `#{name}`, which is :untagged"
           true -> nil
@@ -571,6 +572,46 @@ defmodule Hemoplague.Library do
         nil
     end
   end
+
+  defp no_recursion({kind, name} = type, types) do
+    cond do
+      not Type.recursive?(type, types) ->
+        nil
+
+      Type.resource?(type, types) ->
+        "the recursive type `#{name}`, which contains a resource"
+
+      # Reading tries one variant after the other. With two that fit the same term, the time would
+      # double with each level.
+      kind == :enum and ambiguous?(type, types) ->
+        "`#{name}`, which is :untagged and contains itself in two variants of one kind"
+
+      true ->
+        nil
+    end
+  end
+
+  defp ambiguous?({:enum, name} = type, types) do
+    kinds =
+      for %{payload: {:bare, inner}} <- types[name].variants,
+          type in Type.closure([inner], types),
+          do: term_kind(inner, types)
+
+    :any in kinds or Enum.uniq(kinds) != kinds
+  end
+
+  defp term_kind({:list, _}, _), do: :list
+  defp term_kind({:tuple, _}, _), do: :tuple
+  defp term_kind({:struct, _}, _), do: :map
+  defp term_kind({:map, _, _}, _), do: :map
+
+  defp term_kind({:enum, name}, types) do
+    if Enum.any?(types[name].variants, &match?(%{payload: {:bare, _}}, &1)),
+      do: :any,
+      else: :tuple
+  end
+
+  defp term_kind(_, _), do: :any
 
   defp unused(state) do
     named =

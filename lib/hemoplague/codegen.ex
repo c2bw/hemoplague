@@ -52,11 +52,11 @@ defmodule Hemoplague.Codegen do
   defp plan(natives, types, namespace) do
     terms = Enum.reject(natives, &Native.direct?/1)
     parameters = Enum.flat_map(terms, fn native -> Enum.map(native.parameters, & &1.type) end)
-    decoders = parameters |> Enum.reject(&Type.direct?/1) |> closure(types)
+    decoders = parameters |> Enum.reject(&Type.direct?/1) |> Type.closure(types)
     needs = terms |> Enum.flat_map(& &1.needs) |> Enum.uniq()
     senders = for {:sender, _, _} = sender <- needs, do: sender
     messages = Enum.map(senders, &elem(&1, 2))
-    encoders = closure(Enum.map(terms, & &1.result) ++ messages, types)
+    encoders = Type.closure(Enum.map(terms, & &1.result) ++ messages, types)
 
     used = Enum.uniq(decoders ++ encoders)
 
@@ -97,15 +97,6 @@ defmodule Hemoplague.Codegen do
       atoms:
         index(Enum.uniq([nil, true, false, :ok, :error, :__struct__, :__exception__ | atoms]))
     }
-  end
-
-  defp closure(found, types), do: closure(found, types, [])
-  defp closure([], _, seen), do: Enum.reverse(seen)
-
-  defp closure([type | rest], types, seen) do
-    if type in seen,
-      do: closure(rest, types, seen),
-      else: closure(Type.children(type, types) ++ rest, types, [type | seen])
   end
 
   defp index(list), do: list |> Enum.with_index() |> Map.new()
@@ -600,15 +591,39 @@ defmodule Hemoplague.Codegen do
     """
   end
 
+  # The service of an error, and how to catch it, pass it on and make one for too many levels.
+  @bad_term {"BadTerm", "BadTerm {}", "BadTerm {}", "BadTerm {}"}
+  @stop {"Stop", "Stop { code }", "Stop { code: code }", "Stop { code: -6 }"}
+
   # In view_terms.blood.
   defp decoder({:list_view, :binary_view}, _, _), do: ""
 
   defp decoder(type, index, plan) do
+    name = "dec#{index}"
+
     """
-    fn dec#{index}(env: u64, term: u64) -> #{Type.blood(type)} needs { #{services(plan)} } fails { BadTerm } {
+    #{levels(name, type, "term: u64", Type.blood(type), services(plan), @bad_term, plan)}fn #{plain(name, type, plan)}(env: u64, term: u64) -> #{Type.blood(type)} needs { #{services(plan)} } fails { BadTerm } {
     #{indent(decode_body(type, plan))}
     }
     """
+  end
+
+  defp plain(name, type, plan),
+    do: if(Type.recursive?(type, plan.types), do: "plain_" <> name, else: name)
+
+  # Counts the levels of a type that contains itself, as deep terms would exhaust the stack.
+  defp levels(name, type, parameter, result, services, {service, caught, again, refused}, plan) do
+    if Type.recursive?(type, plan.types) do
+      """
+      fn #{name}(env: u64, #{parameter}) -> #{result} needs { #{services} } fails { #{service} } {
+          let level = Nif.level_down()
+          if level == 0 { fail #{refused} }
+          let out = try { plain_#{name}(env, #{parameter |> String.split(":") |> hd()})? } catch { #{caught} => { Nif.level_up(level); fail #{again} } }
+          Nif.level_up(level)
+          out
+      }
+      """
+    end
   end
 
   defp decode_body({:list, type}, plan) when is_number_type(type) do
@@ -749,10 +764,11 @@ defmodule Hemoplague.Codegen do
   defp encoder(type, index, plan) do
     # A slice is a view already, and a refined number is only a number when passed by value.
     by_value? = match?({:list_view, _}, type) or match?({:refined, _, _}, type)
-    view = if by_value?, do: "", else: "view "
+    parameter = "x: #{if by_value?, do: "", else: "view "}#{Type.blood(type)}"
+    name = "enc#{index}"
 
     """
-    fn enc#{index}(env: u64, x: #{view}#{Type.blood(type)}) -> u64 needs { Nif } fails { Stop } {
+    #{levels(name, type, parameter, "u64", "Nif", @stop, plan)}fn #{plain(name, type, plan)}(env: u64, #{parameter}) -> u64 needs { Nif } fails { Stop } {
     #{indent(encode_body(type, plan))}
     }
     """
@@ -1461,6 +1477,8 @@ defmodule Hemoplague.Codegen do
                hp_borrowed.count = #{length(sources)};
            """, "    hp_borrowed.count = 0;\n"}
 
+    nest = if plan.terms? and not direct?, do: "    hp_nest();\n", else: ""
+
     # A trap loses the resources of the call, see `hp_lose`. The exception comes first, because freeing them clears
     # the record of the trap.
     lose = [
@@ -1481,6 +1499,7 @@ defmodule Hemoplague.Codegen do
       decode,
       lock,
       borrow,
+      nest,
       call,
       unborrow,
       "    int32_t trap = hemoplague_last_trap_code();\n",
@@ -1584,9 +1603,9 @@ defmodule Hemoplague.Codegen do
       #{if plan.values?, do: """
             case -4:
                 #{raises("ArgumentError", "\"#{label} returned an atom that does not exist yet\"")}
-            case -6:
-                #{raises("ArgumentError", "\"#{label} returned a value with more than 64 levels\"")}
-        """}#{if held?(native, plan), do: "    case -5:\n        #{gone}\n"}    }
+        """}    case -6:
+              #{raises("ArgumentError", "hp_too_deep ? (hp_too_deep = false, \"#{label} returned a value with too many levels: at most 64, and fewer if the type is large\") : \"#{label} returned a value with more than 64 levels\"")}
+      #{if held?(native, plan), do: "    case -5:\n        #{gone}\n"}    }
           return result;
       """
     ]

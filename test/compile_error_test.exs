@@ -110,11 +110,22 @@ defmodule Hemoplague.CompileErrorSourceTest do
     assert error.description =~ "Portable"
   end
 
+  @tag :tmp_dir
+  test "functions with names that Elixir cannot define are listed with the way out", context do
+    source = context.tmp_dir |> Path.join("capital.blood") |> Path.relative_to_cwd()
+    File.write!(source, "namespace capital\npub fn Upper(x: i64) -> i64 { x }\n")
+    error = compile_error("source: #{inspect(source)}", "")
+    assert error.description =~ "`capital.Upper` has a name that starts with a capital letter"
+    assert error.description =~ "native :upper, function: \"Upper\""
+  end
+
   test "an error in Blood code is reported at its place in the source" do
     error =
       compile_error("source: \"test/fixtures/bad/syntax.blood\"", "native :add")
 
-    assert {error.file, error.line} == {"test/fixtures/bad/syntax.blood", 3}
+    # Editors only know the file of the module. The line there is that of the `native`.
+    assert {error.file, error.line} == {"native.ex", 3}
+    assert error.description =~ ~r/\Atest\/fixtures\/bad\/syntax\.blood:3: /
     assert error.description =~ "syntax_error"
   end
 end
@@ -152,7 +163,8 @@ defmodule Hemoplague.CompileErrorAccessTest do
           {"libc", "native :stop", ~r"ffi"i}
         ] do
       error = compile_error("source: \"test/fixtures/bad/#{file}.blood\"", native)
-      assert error.file == "test/fixtures/bad/#{file}.blood"
+      assert error.file == "native.ex"
+      assert error.description =~ ~r/\Atest\/fixtures\/bad\/#{file}\.blood:\d+: /
       assert error.description =~ message
     end
   end

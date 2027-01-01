@@ -205,22 +205,62 @@ defmodule Hemoplague.Toolchain do
   def run_blood(path, args, opts \\ []), do: run(path, ["--no-color" | args], opts)
 
   @doc """
-  Calls `fun` with the toolchain and a directory for Blood's store of a build in `work`, removed
-  afterwards.
+  Calls `fun` with the toolchain and a directory for Blood's store of a build in `work`.
 
-  By default, Blood keeps about 80 MB for each module in the cache of the user and never frees them,
-  to save a third of a second. It refuses a store inside a checkout, so `_build` is no place for it.
+  The next build of the module starts from it, which saves a second or more. It is in the cache of the
+  user, as Blood refuses a store inside a checkout such as `_build`, and goes away when no build used
+  it for 30 days. Where that is impossible, each build has an empty store for itself.
   """
   def with_store(toolchain, work, fun) do
-    key = work |> shared() |> Path.expand() |> :erlang.md5() |> Base.encode16(case: :lower)
-    store = Path.join(System.tmp_dir!(), "hemoplague-store-#{key}")
+    key = [work |> shared() |> Path.expand(), toolchain.blood.banner] |> :erlang.md5() |> hex()
+    stores = stores(toolchain)
+    kept = stores && Path.join(stores, key)
 
-    with_own(store, fn store ->
+    with_own(kept || Path.join(System.tmp_dir!(), "hemoplague-store-#{key}"), fn store ->
+      # Takes the store of the last build. Another one at the same time begins with an empty one.
+      if !(kept && File.rename(kept, store) == :ok), do: File.mkdir!(store)
       # Blood also refuses directories that others can write to.
-      File.mkdir!(store)
       File.chmod!(store, 0o700)
-      fun.(Map.put(toolchain, :store, store))
+
+      try do
+        fun.(Map.put(toolchain, :store, store))
+      after
+        if kept do
+          File.touch(store)
+          File.rename(store, kept)
+          forget_old(stores)
+        end
+      end
     end)
+  end
+
+  # Where stores are kept, or nil. Those of older versions have 80 MB instead of 3.
+  defp stores(%{blood: %{version: version}}) do
+    directory = Path.expand(Path.join(Hemoplague.Precompiled.cache(), "stores"))
+
+    with true <- Version.match?(version, ">= 0.0.26"),
+         false <- checkout?(directory),
+         :ok <- File.mkdir_p(directory),
+         {:ok, %{access: :read_write}} <- File.stat(directory),
+         do: directory,
+         else: (_ -> nil)
+  rescue
+    # There is no home directory.
+    _ -> nil
+  end
+
+  defp checkout?("/"), do: false
+
+  defp checkout?(path) do
+    Enum.any?([".git", "workspace.blood", "package.blood"], &File.exists?(Path.join(path, &1))) or
+      checkout?(Path.dirname(path))
+  end
+
+  defp forget_old(stores) do
+    for name <- names(stores),
+        path = Path.join(stores, name),
+        old?(path, 30 * 86_400),
+        do: File.rm_rf(path)
   end
 
   @doc "A name for the files that only this system process uses in place of `path`."
@@ -278,7 +318,7 @@ defmodule Hemoplague.Toolchain do
         String.starts_with?(name, prefix),
         [_, machine, pid] <- [Regex.run(~r/~([0-9a-f]{8})-(\d+)\z/, name)],
         found = Path.join(directory, name),
-        if(machine == here, do: not running?(pid), else: old?(found)),
+        if(machine == here, do: not running?(pid), else: old?(found, 3600)),
         do: File.rm_rf(found)
   end
 
@@ -289,9 +329,9 @@ defmodule Hemoplague.Toolchain do
     end
   end
 
-  defp old?(path) do
+  defp old?(path, seconds) do
     case File.stat(path, time: :posix) do
-      {:ok, %{mtime: time}} -> time < System.os_time(:second) - 3600
+      {:ok, %{mtime: time}} -> time < System.os_time(:second) - seconds
       {:error, _} -> false
     end
   end
@@ -317,7 +357,8 @@ defmodule Hemoplague.Toolchain do
         {:ok, output |> String.split("\n") |> hd() |> String.trim()}
 
       {output, status} ->
-        {:error, "#{path} --version failed with status #{status}: #{String.trim(output)}"}
+        reason = if String.trim(output) != "", do: ": #{String.trim(output)}"
+        {:error, "#{path} --version failed with status #{status}#{reason}"}
     end
   rescue
     error in ErlangError ->

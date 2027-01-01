@@ -13,6 +13,15 @@ defmodule Hemoplague.CallsTest do
     assert Calc.heap_dirty(100, 1) == 4950
   end
 
+  test "a typespec of the module's own takes the place of the generated one" do
+    {:ok, specs} = Code.Typespec.fetch_specs(Hemoplague.Test.Strings)
+
+    for {name, text} <- [yes: "yes(true) :: true", size: "size(String.t()) :: non_neg_integer()"] do
+      assert {_, [spec]} = List.keyfind(specs, {name, 1}, 0)
+      assert Macro.to_string(Code.Typespec.spec_to_quoted(name, spec)) == text
+    end
+  end
+
   test "natives have typespecs and work as captures" do
     {:ok, specs} = Code.Typespec.fetch_specs(Hemoplague.Test.Calc)
     assert {{:even?, 1}, _} = List.keyfind(specs, {:even?, 1}, 0)

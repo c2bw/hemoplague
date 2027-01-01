@@ -7,6 +7,12 @@ defmodule Hemoplague.PrecompiledTest do
   @moduletag :tmp_dir
   @moduletag timeout: 180_000
 
+  test "only https needs certificates" do
+    assert Precompiled.ssl("http://127.0.0.1/a") == {:ok, []}
+    assert {:ok, [ssl: options]} = Precompiled.ssl("https://example.com/a")
+    assert options[:verify] == :verify_peer
+  end
+
   test "an author publishes and a user without compilers installs", %{tmp_dir: tmp_dir} do
     www = Path.join(tmp_dir, "www")
     File.mkdir_p!(www)

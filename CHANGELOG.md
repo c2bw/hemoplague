@@ -18,6 +18,15 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 - A module that defines a function with the name and arity of a native that Hemoplague found no longer compiles. Before, the native replaced the function silently.
 - Fields and functions may have names that are keywords of Blood, such as `match`. Types may be called `Map`, `Vec`, `Option` or `Result`.
 - A function with a refined string or an unusual default value no longer keeps the whole module from compiling.
+- Structs and enums can contain themselves, such as syntax trees, up to 64 levels.
+- A parameter `str` is no longer copied: 1 MB arrives in 0.02 instead of 0.8 ms. A `view str` in a result that is a part of it is not copied either.
+- Lists of numbers in results, in `Vec` parameters and inside of other types are converted in up to half the time. A call with a boolean takes a quarter of the time.
+- A rebuild of a module after a change takes a third less time, as Blood's store is kept in the cache of the user.
+- An `@spec` in the module takes the place of the generated one.
+- Errors in `.blood` files name their place in the message, and the line of the `native` or module for editors. Before, editors showed the line of the Blood file in the Elixir file.
+- Functions that start with a capital letter are listed with the way to bind them.
+- Downloads of precompiled libraries need certificates only for `https`, and say so if the system has none.
+- `Hemoplague.Job.cancel/1` no longer raises after the module was loaded again.
 - The safety guide says how to enlarge the stack of dirty schedulers.
 
 ## 0.1.6 (2027-01-01)

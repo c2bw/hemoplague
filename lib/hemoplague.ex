@@ -197,16 +197,37 @@ defmodule Hemoplague do
 
       if native.doc != "" and Module.get_attribute(__MODULE__, :doc) == nil, do: @doc(native.doc)
 
-      @spec unquote(native.name)(
-              unquote_splicing(Enum.map(native.parameters, &Hemoplague.Type.spec(&1.type, types)))
-            ) ::
-              unquote(Hemoplague.__result__(native, types))
+      if not Hemoplague.__specified__?(__MODULE__, native) do
+        @spec unquote(native.name)(
+                unquote_splicing(
+                  Enum.map(native.parameters, &Hemoplague.Type.spec(&1.type, types))
+                )
+              ) ::
+                unquote(Hemoplague.__result__(native, types))
+      end
+
       def unquote(native.name)(unquote_splicing(variables)) do
         # Replaced by the NIF when the module is loaded.
         _ = unquote(variables)
         :erlang.nif_error(Hemoplague.LoadError.new(__MODULE__, __hemoplague_load__()))
       end
     end
+  end
+
+  @doc false
+  # Whether the module has a typespec for the native already.
+  def __specified__?(module, native) do
+    arity = Native.arity(native)
+
+    Enum.any?(Module.get_attribute(module, :spec) || [], fn {:spec, spec, _} ->
+      spec = with {:when, _, [spec, _]} <- spec, do: spec
+
+      match?(
+        {:"::", _, [{name, _, arguments} | _]}
+        when name == native.name and length(arguments) == arity,
+        spec
+      )
+    end)
   end
 
   @doc false
@@ -253,7 +274,7 @@ defmodule Hemoplague do
     built =
       case options.artifact do
         nil ->
-          Builder.build!(build, library, natives, env.file)
+          here(env, fn -> Builder.build!(build, library, natives, env.file) end)
 
         %{interface: ^interface, so: so} ->
           Builder.install_precompiled!(build, so)
@@ -324,6 +345,23 @@ defmodule Hemoplague do
     (source != nil and sources(source) != build.sources) or Builder.stale?(build, built)
   end
 
+  # Mix takes the line of an error for one in the file of the module, also if it names another file.
+  defp here(env, fun) do
+    fun.()
+  rescue
+    error in CompileError ->
+      error =
+        if Path.extname(error.file || "") == ".blood" do
+          place = Enum.join([error.file | Enum.filter([error.line], &(&1 > 0))], ":")
+          description = "#{place}: #{error.description}"
+          %{error | file: env.file, line: env.line, description: description}
+        else
+          error
+        end
+
+      reraise error, __STACKTRACE__
+  end
+
   defp discover!(library, declared, schedule, env) do
     bound = Enum.map(declared, & &1.function)
     library = %{library | functions: Map.drop(library.functions, bound)}
@@ -333,6 +371,14 @@ defmodule Hemoplague do
           not (name =~ "."),
           do: {name, reason}
 
+    capital =
+      for {name, %{result: _}} <- Enum.sort(library.functions), name =~ ~r/\A[A-Z]\w*\z/ do
+        {name,
+         "has a name that starts with a capital letter. Name it yourself: " <>
+           "`native :#{Macro.underscore(name)}, function: \"#{name}\"`"}
+      end
+
+    skipped = Enum.sort(skipped ++ capital)
     notes = Enum.map(skipped, fn {name, reason} -> "`#{library.namespace}.#{name}` #{reason}" end)
 
     case Native.all(library, schedule, env) do
@@ -455,7 +501,12 @@ defmodule Hemoplague do
       %{library: nil} = options ->
         build = namespaces!(options.build, options.namespace, env)
         artifact = Precompiled.find!(build, options.precompiled, env.file)
-        library = if artifact, do: artifact.library, else: Builder.library!(build, env.file)
+
+        library =
+          if artifact,
+            do: artifact.library,
+            else: here(env, fn -> Builder.library!(build, env.file) end)
+
         check_structs!(library, env)
         options = %{options | build: build, library: library, artifact: artifact}
         Module.put_attribute(env.module, :hemoplague_options, options)

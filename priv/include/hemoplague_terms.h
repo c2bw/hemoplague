@@ -487,6 +487,36 @@ void hp_term_wrong_at(uint64_t env, uint32_t kind, uint64_t value, uint32_t expe
 /* After a variant without a tag was tried, and another may fit. */
 void hp_term_right(void) { hp_place[0] = '\0'; }
 
+/* ---- Levels of types that contain themselves ---- */
+
+#define HP_MAX_LEVELS 64
+/* A level can need any amount of the stack, and that of a dirty scheduler has only 320 KB. */
+#define HP_MAX_STACK (128 * 1024)
+
+static _Thread_local struct { uint32_t level; uintptr_t start; } hp_nesting;
+
+static void hp_nest(void)
+{
+    char here;
+    hp_nesting.level = 0;
+    hp_nesting.start = (uintptr_t)&here;
+    hp_too_deep = false;
+}
+
+/* The new level, or 0 if it is too deep. */
+uint32_t hp_term_level_down(void)
+{
+    char here;
+    uintptr_t at = (uintptr_t)&here, start = hp_nesting.start;
+    if (hp_nesting.level >= HP_MAX_LEVELS || (at < start ? start - at : at - start) > HP_MAX_STACK) {
+        hp_too_deep = true;
+        return 0;
+    }
+    return ++hp_nesting.level;
+}
+
+void hp_term_level_up(uint32_t level) { hp_nesting.level = level - 1; }
+
 /* ---- Terms. A function that returns int32_t gives 0 if the term does not fit. ---- */
 
 uint64_t hp_term_atom(uint32_t index) { return hp_atoms[index]; }

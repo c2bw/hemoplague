@@ -1,0 +1,55 @@
+/// Types that contain themselves.
+namespace recursive
+
+pub enum Expr { Number(i64), Name(str), Neg(Expr), Add(Expr, Expr), Call { name: str, args: Vec<Expr> } }
+pub struct Tree { value: i64, left: Option<Tree>, right: Option<Tree> }
+pub enum Json { Flag(bool), Number(f64), Text(str), List(Vec<Json>), Object(Map<str, Json>) }
+/// Two types that contain each other.
+pub struct Folder { name: str, entries: Vec<Entry> }
+pub enum Entry { File(str), Folder(Folder) }
+pub enum ParseError { At(u64) }
+
+pub fn same(move x: Expr) -> Expr { x }
+pub fn size(x: Expr) -> u64 {
+    match x {
+        .Number(_) => 1,
+        .Name(_) => 1,
+        .Neg(a) => size(a) + 1,
+        .Add(a, b) => size(a) + size(b) + 1,
+        .Call { name: _, args } => {
+            let sum: u64 = 1
+            for arg in args { sum += size(arg) }
+            sum
+        }
+    }
+}
+/// `n` levels of `Neg` around a number.
+pub fn nest(n: u64) -> Expr {
+    let out = Expr.Number(1)
+    for _ in 0..n { out = Expr.Neg(out) }
+    out
+}
+pub fn two(move a: Expr, move b: Expr) -> (Expr, Expr) { (a, b) }
+pub fn tree(move x: Tree) -> Tree { x }
+pub fn json(move x: Json) -> Json { x }
+pub fn folder(move x: Folder) -> Folder { x }
+/// A list in Polish notation: `+` adds, all else is a name.
+pub fn parse(words: Vec<str>) -> Expr fails { ParseError } {
+    let at: u64 = 0
+    let out = term(words, mut at)?
+    if at != words.len() { fail ParseError.At(at) }
+    out
+}
+fn term(words: [str], mut at: u64) -> Expr fails { ParseError } {
+    if at >= words.len() { fail ParseError.At(at) }
+    let i = at
+    at += 1
+    if words[i] == "+" {
+        let a = term(words, mut at)?
+        let b = term(words, mut at)?
+        return Expr.Add(a, b)
+    }
+    Expr.Name(words[i].clone())
+}
+pub struct Wide { f1: Option<str>, f2: Option<str>, f3: Option<str>, f4: Option<str>, f5: Option<str>, f6: Option<str>, f7: Option<str>, f8: Option<str>, f9: Option<str>, f10: Option<str>, f11: Option<str>, f12: Option<str>, f13: Option<str>, f14: Option<str>, f15: Option<str>, f16: Option<str>, f17: Option<str>, f18: Option<str>, f19: Option<str>, f20: Option<str>, f21: Option<str>, f22: Option<str>, f23: Option<str>, f24: Option<str>, f25: Option<str>, f26: Option<str>, f27: Option<str>, f28: Option<str>, f29: Option<str>, f30: Option<str>, f31: Option<str>, f32: Option<str>, f33: Option<str>, f34: Option<str>, f35: Option<str>, f36: Option<str>, f37: Option<str>, f38: Option<str>, f39: Option<str>, f40: Option<str>, next: Option<Wide> }
+pub fn wide(move x: Wide) -> Wide { x }

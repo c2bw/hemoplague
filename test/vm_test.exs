@@ -206,4 +206,46 @@ defmodule Hemoplague.VmTest do
     assert specs[:square] == "square(integer()) :: integer()"
     assert specs[:bytes] == "bytes(iodata()) :: binary()"
   end
+
+  test "cancelling a job of a module that is gone does nothing" do
+    job = %Job{module: Hemoplague.Test.Gone, ref: make_ref()}
+    assert Job.cancel(job) == :ok
+    # Its reference belongs to the library before a reload.
+    assert Job.cancel(%{job | module: Vm}) == :ok
+  end
+
+  test "a long call counts against the time of its process" do
+    reductions = fn size ->
+      data = :binary.copy(<<1>>, size)
+      {_, before} = Process.info(self(), :reductions)
+      Vm.total(data)
+      {_, later} = Process.info(self(), :reductions)
+      later - before
+    end
+
+    # A whole time slice has 4,000.
+    assert reductions.(10) < 1_000
+    assert reductions.(50_000_000) >= 3_900
+  end
+
+  test "the kinds of traps are those of the compiler" do
+    {:ok, blood} = Hemoplague.Toolchain.blood()
+    # The compiler only answers inside of a workspace.
+    work = Path.join(Mix.Project.app_path(), "hemoplague/Hemoplague.Test.Vm")
+    store = Path.join(System.tmp_dir!(), "hemoplague-test-traps-#{System.pid()}")
+    on_exit(fn -> File.rm_rf!(store) end)
+    options = [cd: work, env: [{"BLOOD_DB", store}]]
+    {output, 0} = System.cmd(blood.path, ["show", "std.rt.TRAP_*"], options)
+
+    found =
+      for [_, name, code] <- Regex.scan(~r/const std\.rt\.TRAP_(\w+): u8 = (\d+);/, output),
+          do: {String.to_integer(code), String.downcase(name)}
+
+    assert length(found) > 10
+
+    header = File.read!("priv/include/hemoplague.h")
+    [_, kinds] = Regex.run(~r/kinds\[\] = \{(.*?)\};/s, header)
+    kinds = ~r/"(\w+)"/ |> Regex.scan(kinds, capture: :all_but_first) |> List.flatten()
+    for {code, name} <- found, do: assert(Enum.at(kinds, code) == name)
+  end
 end

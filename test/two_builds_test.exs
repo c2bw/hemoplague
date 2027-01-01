@@ -37,10 +37,9 @@ defmodule Hemoplague.TwoBuildsTest do
   test "builds that were killed leave nothing behind for long", %{tmp_dir: tmp_dir} do
     app = Consumer.create!(Path.join(tmp_dir, "app"))
     # Blood refuses a store inside a checkout.
-    tmp = Path.join(System.tmp_dir!(), "hemoplague-test-#{System.pid()}")
-    File.mkdir_p!(tmp)
-    on_exit(fn -> File.rm_rf!(tmp) end)
-    env = [{"TMPDIR", tmp}]
+    cache = Path.join(System.tmp_dir!(), "hemoplague-test-#{System.pid()}")
+    on_exit(fn -> File.rm_rf!(cache) end)
+    env = [{"HEMOPLAGUE_CACHE", cache}, {"TMPDIR", nil}]
     # Elixir stops all other modules when one fails.
     Consumer.write!(
       app,
@@ -57,7 +56,7 @@ defmodule Hemoplague.TwoBuildsTest do
       refute File.exists?(Path.join(app, "_build/dev/lib/consumer/ebin/Elixir.Consumer.beam"))
     end
 
-    assert length(stores(tmp)) <= 1
+    assert length(unfinished(cache)) <= 1
 
     File.rm!(Path.join(app, "lib/bad.ex"))
     directory = Path.join(app, "_build/dev/lib/consumer/hemoplague")
@@ -67,14 +66,41 @@ defmodule Hemoplague.TwoBuildsTest do
 
     File.touch!(Path.join(directory, "Gone~00000000-2"), System.os_time(:second) - 7200)
     assert {_, 0} = Consumer.mix(app, ["compile"], env)
-    assert stores(tmp) == []
+    assert unfinished(cache) == []
+    assert [store] = stores(cache)
+
+    # The next build starts from there. One that nobody used for long goes away.
+    File.write!(Path.join([cache, "stores", store, "marker"]), "")
+    old = Path.join([cache, "stores", String.duplicate("0", 32)])
+    File.mkdir!(old)
+    File.touch!(old, System.os_time(:second) - 40 * 86_400)
+    source = File.read!(Path.join(app, "native/math.blood"))
+    Consumer.write!(app, "native/math.blood", source <> "pub fn one() -> i64 { 1 }\n")
+    assert {_, 0} = Consumer.mix(app, ["compile"], env)
+    assert stores(cache) == [store]
+    assert File.exists?(Path.join([cache, "stores", store, "marker"]))
 
     assert Enum.sort(File.ls!(directory)) ==
              ["Consumer", "Consumer.library", "Consumer~00000000-1"]
   end
 
-  # Mix has its locks there, too.
-  defp stores(tmp), do: Enum.filter(File.ls!(tmp), &(&1 =~ "hemoplague-store-"))
+  defp stores(cache), do: File.ls!(Path.join(cache, "stores"))
+  defp unfinished(cache), do: Enum.filter(stores(cache), &(&1 =~ "~"))
+
+  test "a cache that Blood would refuse does not matter", %{tmp_dir: tmp_dir} do
+    app = Consumer.create!(Path.join(tmp_dir, "app"))
+    assert {_, 0} = Consumer.mix(app, ["deps.compile"])
+
+    builds =
+      for {cache, i} <- Enum.with_index([Path.join(tmp_dir, "in_checkout"), "/proc/nowhere"]) do
+        Task.async(fn ->
+          env = [{"HEMOPLAGUE_CACHE", cache}, {"MIX_BUILD_PATH", Path.join(tmp_dir, "build#{i}")}]
+          Consumer.mix(app, ["compile"], env)
+        end)
+      end
+
+    for {output, status} <- Task.await_many(builds, 170_000), do: assert(status == 0, output)
+  end
 
   test "the last build stays to look at after a change that was undone", %{tmp_dir: tmp_dir} do
     app = Consumer.create!(tmp_dir)
