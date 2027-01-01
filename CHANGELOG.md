@@ -2,6 +2,11 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
+## Unreleased
+
+- Supports Blood 0.0.29 and 0.0.30 as well as 0.0.28, 0.0.27, 0.0.26, 0.0.25 and 0.0.23.
+- Blood 0.0.30 needs Clang 18 or later, or Apple Clang 17, to build for arm64.
+
 ## 0.1.5 (2026-12-30)
 
 - Supports Blood 0.0.27 and 0.0.28 as well as 0.0.26, 0.0.25 and 0.0.23.

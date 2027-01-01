@@ -32,7 +32,7 @@ nil
 
 That is all of it. `mix compile` builds the code and loads it as a NIF. The function gets its documentation and typespec from the source, and arguments and results are converted for you.
 
-> **Experimental.** Blood is an early pre-alpha and changes often. This version of Hemoplague works with Blood 0.0.23 and 0.0.25 to 0.0.28 only. See [status](#status).
+> **Experimental.** Blood is an early pre-alpha and changes often. This version of Hemoplague works with Blood 0.0.23 and 0.0.25 to 0.0.30 only. See [status](#status).
 
 ## Why Hemoplague
 
@@ -55,14 +55,14 @@ Add Hemoplague to the dependencies in `mix.exs`:
 
 The machine that compiles also needs
 
-1. Blood 0.0.28:
+1. Blood 0.0.30:
 
    ```sh
-   curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh
-   sh install.sh --version 0.0.28
+   curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.30/tools/install/install.sh
+   sh install.sh --version 0.0.30
    ```
 
-2. Clang 16 or later, and the headers of Erlang (`erlang-dev` on Debian and Ubuntu).
+2. Clang 16 or later (18 or Apple Clang 17 to build for arm64), and the headers of Erlang (`erlang-dev` on Debian and Ubuntu).
 
 The machine that runs your release needs neither. Check your setup, and create a first module:
 
@@ -198,7 +198,7 @@ iex> Hemoplague.Job.await(job)
 
 | | Supported |
 | --- | --- |
-| Blood | 0.0.28 (recommended), 0.0.27, 0.0.26, 0.0.25 and 0.0.23 |
+| Blood | 0.0.30 (recommended), 0.0.29, 0.0.28, 0.0.27, 0.0.26, 0.0.25 and 0.0.23 |
 | System | Linux with glibc on x86-64 and arm64, macOS on Apple silicon |
 | Elixir | 1.17 or later, with OTP 27 or later |
 
