@@ -22,7 +22,7 @@ defmodule Hemoplague.Toolchain do
          include: include,
          target: target,
          cpu: cpu(),
-         # Both Blood and the C compiler read it themselves.
+         # The C compiler reads it itself.
          macos: System.get_env("MACOSX_DEPLOYMENT_TARGET"),
          warn_slow: warn_slow?()
        }}

@@ -37,9 +37,8 @@ defmodule Mix.Tasks.Hemoplague.Precompile do
     if cpu = Toolchain.portable_cpu(), do: System.put_env("BLOOD_CPU", cpu)
     Application.put_env(:hemoplague, :warn_slow, false)
 
-    # The default of Blood. That of the C compiler is the system that it runs on.
-    if System.get_env("MACOSX_DEPLOYMENT_TARGET") in [nil, ""],
-      do: System.put_env("MACOSX_DEPLOYMENT_TARGET", "15.0")
+    # Blood always compiles for this version, and the C compiler for the system that it runs on.
+    System.put_env("MACOSX_DEPLOYMENT_TARGET", "15.0")
 
     Mix.Task.run("compile", ["--force"])
     File.mkdir_p!(directory)

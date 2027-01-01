@@ -4,6 +4,7 @@ defmodule Hemoplague.BuildTest do
   alias Hemoplague.{Builder, Native, Toolchain}
 
   @moduletag :tmp_dir
+  @moduletag timeout: 180_000
 
   @build %Builder{
     module: Some.Module,

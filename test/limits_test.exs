@@ -46,11 +46,11 @@ defmodule Hemoplague.LimitsTest do
     test "must be a positive integer" do
       for wrong <- [0, -1, 1.0, :infinity, nil, Integer.pow(2, 63)] do
         error =
-          compile_error("source: \"test/native/store.blood\"", """
-          native :total, max_steps: #{inspect(wrong)}
+          compile_error("source: \"test/native/limits.blood\"", """
+          native :spin, max_steps: #{inspect(wrong)}
           """)
 
-        assert error.description =~ ":max_steps of native :total must be an integer from 1"
+        assert error.description =~ ":max_steps of native :spin must be an integer from 1"
       end
     end
   end

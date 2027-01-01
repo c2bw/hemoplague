@@ -39,7 +39,7 @@ For each release:
 
 A library runs on Erlang/OTP 27 and later, whichever version it was built with. Build on the **oldest glibc** that you support: a library does not run on an older one.
 
-On a Mac, libraries are for macOS 15 and later, whichever version you build on. That is what Blood compiles for by default. Set `MACOSX_DEPLOYMENT_TARGET` for another one, and try the library there.
+On a Mac, libraries are for macOS 15 and later, whichever version you build on. Blood compiles for that version and offers no other.
 
 ### Processors
 

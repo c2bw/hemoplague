@@ -62,23 +62,20 @@ defmodule Hemoplague.TasksTest do
       end
       """)
 
-      # Another build of the same is there already, for the system that this runs on.
-      assert {_, 0} = Consumer.mix(app, ["compile"])
+      # A build of the same source for another version is there already.
+      assert {_, 0} = Consumer.mix(app, ["compile"], [{"MACOSX_DEPLOYMENT_TARGET", "14.0"}])
 
-      for {env, version} <- [{nil, "15.0"}, {"14.0", "14.0"}] do
-        env = [{"MACOSX_DEPLOYMENT_TARGET", env}]
-        assert {output, 0} = Consumer.mix(app, ["hemoplague.precompile", "--output", "out"], env)
-        work = Path.join(app, "_build/dev/lib/consumer/hemoplague/Consumer")
-        assert File.regular?(Path.join(work, "nif.so")), output
+      assert {output, 0} = Consumer.mix(app, ["hemoplague.precompile", "--output", "out"])
+      work = Path.join(app, "_build/dev/lib/consumer/hemoplague/Consumer")
+      assert File.regular?(Path.join(work, "nif.so")), output
 
-        for file <- ["nif.so", "libblood.a"] do
-          {text, 0} = System.cmd("otool", ["-l", Path.join(work, file)])
+      for file <- ["nif.so", "libblood.a"] do
+        {text, 0} = System.cmd("otool", ["-l", Path.join(work, file)])
 
-          versions =
-            ~r/\bminos (\S+)/ |> Regex.scan(text, capture: :all_but_first) |> List.flatten()
+        versions =
+          ~r/\bminos (\S+)/ |> Regex.scan(text, capture: :all_but_first) |> List.flatten()
 
-          assert {file, Enum.uniq(versions)} == {file, [version]}
-        end
+        assert {file, Enum.uniq(versions)} == {file, ["15.0"]}
       end
     end
   end
