@@ -40,7 +40,7 @@ defmodule Hemoplague do
     * `:discover` - whether to bind the public functions that no `native` names. By default, only if
       there is no `native` at all.
     * `:schedule` - the default of the option `:schedule` of `native/2`, `:normal`,
-      `:dirty_cpu` or `:thread`.
+      `:dirty_cpu`, `{:dirty_cpu, above: size}` or `:thread`.
     * `:structs` - a map from names of Blood structs to modules of Elixir structs, such as
       `%{"geo.Point" => MyApp.Point}`. Both must have the same fields. Other structs are maps.
       Exceptions work too.
@@ -71,6 +71,9 @@ defmodule Hemoplague do
       default, that of the environment variable `BLOOD_CPU`, then what Blood chooses, which on
       x86-64 needs AVX2. `mix hemoplague.precompile` has a default of its own, see the
       [guide](precompiled.html#processors).
+    * `:warn_slow` - whether a native writes a warning to the log when it has held a normal
+      scheduler for more than a millisecond in three calls. By default, it does in all environments
+      but `:prod`. Mix compiles dependencies in `:prod`, and precompiled libraries never warn.
     * `:build` - `true` to build libraries here even if there are precompiled ones. The environment
       variable `HEMOPLAGUE_BUILD=1` does the same.
     * `:allow_untested_blood` - `true` to build with a version of Blood that this version of
@@ -112,6 +115,15 @@ defmodule Hemoplague do
       function that can take longer than a millisecond. `:thread` runs it on a thread of its own
       and returns a `Hemoplague.Job` at once, for work that takes seconds. The default is that of
       `use Hemoplague`, which is `:normal`.
+
+      `{:dirty_cpu, above: size}` uses a dirty scheduler only for large calls, which saves small
+      ones a few microseconds. The size of a call is that of its arguments added up: the bytes of a
+      binary, and the number of elements of a list or map. Binaries directly in a list count with
+      their bytes, too. Anything deeper does not count.
+    * `:max_steps` - the number of steps after which a call traps with the kind
+      `:step_budget_exceeded`, for code that could run for ever or recurse too deeply. A step is
+      a small operation, and a round of a short loop takes some 10 to 30, so leave ample room and
+      try it with your largest input. Converting arguments and results takes no steps.
     * `:raise` - `true` for functions with a `Result` or `fails`: they return the value alone, and
       raise the error. An error that is an Elixir exception, see `:structs`, is raised as such, and
       any other as an `ErlangError`.
@@ -353,8 +365,8 @@ defmodule Hemoplague do
 
     schedule = Keyword.get(opts, :schedule, :normal)
 
-    if schedule not in Native.schedules() do
-      fail!(env, ":schedule must be :normal, :dirty_cpu or :thread, got: #{inspect(schedule)}")
+    if not Native.schedule?(schedule) do
+      fail!(env, ":schedule must be #{Native.schedules()}, got: #{inspect(schedule)}")
     end
 
     if opts[:discover] not in [nil, true, false] do

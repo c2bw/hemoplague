@@ -865,8 +865,47 @@ defmodule Hemoplague.Codegen do
   defp move(type, plan), do: if(Type.resource?(type, plan.types), do: "move ", else: "")
 
   defp export(native, index, plan) do
-    if Native.direct?(native), do: direct(native, index, plan), else: term(native, index, plan)
+    [
+      if(native.max_steps, do: limited(native, index, plan), else: ""),
+      if(Native.direct?(native), do: direct(native, index, plan), else: term(native, index, plan))
+    ]
   end
+
+  # Calls the user's function with a limit of steps. Without a limit, the export calls it itself.
+  defp limited(native, index, plan) do
+    names = names(native)
+
+    parameters =
+      Enum.map_join(Enum.zip(native.parameters, names), ", ", fn
+        {%{mode: :read, type: type}, name} -> "#{name}: #{Type.blood(type)}"
+        {%{mode: mode, type: type}, name} -> "#{mode} #{name}: #{Type.blood(type)}"
+      end)
+
+    {result, fails, try} =
+      case native do
+        %{fails?: true, result: {:result, ok, error}} ->
+          {ok, " fails { #{Type.blood(error)} }", "?"}
+
+        %{result: result} ->
+          {result, "", ""}
+      end
+
+    needs = Enum.map_join(native.needs, ", ", &service/1)
+    needs = if needs == "", do: "", else: " needs { #{needs} }"
+
+    """
+    @budget(max_steps: #{native.max_steps}) fn limited#{index}(#{parameters}) -> #{Type.blood(result)}#{needs}#{fails} {
+        #{plan.namespace}.#{native.function}(#{arguments(native, names)})#{try}
+    }
+    """
+  end
+
+  # What the export calls.
+  defp target(%{max_steps: nil} = native, _, plan), do: "#{plan.namespace}.#{native.function}"
+  defp target(_, index, _), do: "limited#{index}"
+
+  defp service(:vm), do: "beam.Vm"
+  defp service({:sender, service, _}), do: service
 
   # Named with the exact types, so that the Blood compiler checks them against the function.
   defp direct(native, index, plan) do
@@ -878,7 +917,7 @@ defmodule Hemoplague.Codegen do
       end)
 
     "@export(\"hp_f#{index}\") pub fn f#{index}(#{parameters}) -> #{Type.blood(native.result)} { " <>
-      "#{plan.namespace}.#{native.function}(#{arguments(native, names)}) }\n"
+      "#{target(native, index, plan)}(#{arguments(native, names)}) }\n"
   end
 
   defp term(native, index, plan) do
@@ -922,7 +961,7 @@ defmodule Hemoplague.Codegen do
       for {{parameter, name}, _} <- arguments,
           do: if(Type.direct?(parameter.type), do: name, else: "v" <> name)
 
-    call = "#{plan.namespace}.#{native.function}(#{arguments(native, values)})"
+    call = "#{target(native, index, plan)}(#{arguments(native, values)})"
 
     call =
       cond do
@@ -1021,11 +1060,7 @@ defmodule Hemoplague.Codegen do
         "std.sync.Shared.with(c#{a}) { v#{a} => #{inner} }"
       end)
 
-    needs =
-      Enum.map_join(native.needs, "", fn
-        :vm -> ", beam.Vm"
-        {:sender, service, _} -> ", #{service}"
-      end)
+    needs = Enum.map_join(native.needs, "", &(", " <> service(&1)))
 
     """
     fn body#{index}(env: u64, #{typed}mut out: u64) -> i32 needs { #{services(plan)}#{needs} } {
@@ -1179,7 +1214,7 @@ defmodule Hemoplague.Codegen do
   end
 
   defp wrapper({native, index}, module, plan) do
-    label = "#{inspect(module)}.#{native.name}/#{Native.arity(native)}"
+    label = label(native, module)
     direct? = Native.direct?(native)
     arguments = native.parameters |> Enum.zip(names(native)) |> Enum.with_index()
 
@@ -1353,11 +1388,20 @@ defmodule Hemoplague.Codegen do
     """
   end
 
-  defp entry(native, index, _, plan) do
+  defp entry(native, index, module, plan) do
     # Functions of plain numbers are the shortest calls, and the clock would double their time.
     timed? =
-      native.schedule == :normal and
+      native.schedule != :dirty_cpu and
         not (Native.direct?(native) and :binary_view not in Enum.map(native.parameters, & &1.type))
+
+    clock = "    ErlNifTime start = enif_monotonic_time(ERL_NIF_USEC);\n"
+
+    {start, warn} =
+      cond do
+        native.schedule == :dirty_cpu -> {"", ""}
+        timed? -> {clock, warning(native, index, module)}
+        true -> {"#ifdef HP_WARN_SLOW\n#{clock}#endif\n", warning(native, index, module)}
+      end
 
     retry =
       if held?(native, plan),
@@ -1367,16 +1411,39 @@ defmodule Hemoplague.Codegen do
         """,
         else: ""
 
+    move =
+      case native.schedule do
+        {:dirty_cpu, above: size} ->
+          """
+              if (enif_thread_type() == ERL_NIF_THR_NORMAL_SCHEDULER && hp_larger(env, argc, argv, #{size}u))
+                  return enif_schedule_nif(env, "#{native.name}", ERL_NIF_DIRTY_JOB_CPU_BOUND, nif_f#{index}, argc, argv);
+          """
+
+        _ ->
+          ""
+      end
+
     """
     static ERL_NIF_TERM nif_f#{index}(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[])
     {
         enum hp_outcome outcome = HP_VALUE;
         (void)argc;
-    #{if timed?, do: "    ErlNifTime start = enif_monotonic_time(ERL_NIF_USEC);\n"}    ERL_NIF_TERM term = run_f#{index}(env, argv, &outcome);
-    #{if timed?, do: "    hp_report_time(env, start);\n"}#{retry}    return outcome == HP_RAISE ? enif_raise_exception(env, term) : term;
+    #{move}#{start}    ERL_NIF_TERM term = run_f#{index}(env, argv, &outcome);
+    #{if timed?, do: "    hp_report_time(env, start);\n"}#{warn}#{retry}    return outcome == HP_RAISE ? enif_raise_exception(env, term) : term;
     }
     """
   end
+
+  defp warning(native, index, module) do
+    """
+    #ifdef HP_WARN_SLOW
+        static atomic_uint slow_f#{index};
+        hp_warn_slow(env, start, &slow_f#{index}, "#{label(native, module)}");
+    #endif
+    """
+  end
+
+  defp label(native, module), do: "#{inspect(module)}.#{native.name}/#{Native.arity(native)}"
 
   defp finish(native, label, messages, gone, plan) do
     cases =

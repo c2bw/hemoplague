@@ -35,6 +35,8 @@ These end the VM, and no `rescue` helps:
 
 An endless loop does not crash anything, but it occupies a scheduler thread forever. Killing the process that made the call does not stop it. Code that can run for long should ask `beam.Vm.cancelled()` in its loops and return.
 
+For both problems, `native :parse, max_steps: 10_000_000` sets a limit. Blood counts the small operations of the call, and a `Hemoplague.TrapError` of the kind `:step_budget_exceeded` ends it when they are used up. With a limit that is low enough, a recursion ends before the stack does. Some 10 to 30 steps are one round of a short loop, so try the limit with your largest input. It costs a few percent of time, and [as much memory as any trap](#what-a-trap-costs).
+
 If you cannot accept these risks, run the code in another OS process, for example behind a Port. Hemoplague does not do this for you yet.
 
 ## What Blood code cannot do
@@ -62,6 +64,10 @@ A native can only compute a result from its arguments and change the resources a
 A NIF on a normal scheduler blocks all other processes there until it returns. Keep such calls below a millisecond. Give everything else, including all work that grows with its input, `schedule: :dirty_cpu`.
 
 A dirty call costs a few microseconds more, 4 instead of 0.4 for a small function on our machine. There are as many dirty CPU schedulers as processors, so long calls can still make each other wait. There is no `:dirty_io`, as Blood code cannot do I/O here.
+
+If most calls are small, `schedule: {:dirty_cpu, above: 10_000}` saves them this time: only calls whose arguments have more bytes and elements than that move to a dirty scheduler. Measure to find the size that takes about a millisecond.
+
+In development and tests, a native that has held a normal scheduler for more than a millisecond in three calls says so in the log, once. See `:warn_slow` in the configuration of `Hemoplague`.
 
 `schedule: :thread` keeps schedulers free altogether. Each call gets a thread with a stack of 8 MB. The operating system then shares the processors between those threads and the VM, so many busy jobs slow down everything. A job that uses a resource keeps its lock until it ends. Stopping the VM does not wait for jobs.
 

@@ -336,6 +336,7 @@ defmodule Hemoplague.Builder do
     args =
       toolchain.cc.args ++
         ["-std=c11", "-O2", "-Wall", "-Wextra", "-fPIC", "-fvisibility=hidden"] ++
+        if(toolchain.warn_slow, do: ["-DHP_WARN_SLOW"], else: []) ++
         ["-DHP_BUILD=\"#{digest}\"", "-I", toolchain.include, "-I", support] ++
         ["-o", "nif.so", "nif.c", "libblood.a"] ++ link_flags(system)
 
@@ -440,6 +441,7 @@ defmodule Hemoplague.Builder do
       toolchain.cc.banner,
       to_string(toolchain.target),
       to_string(toolchain.cpu),
+      to_string(toolchain.warn_slow),
       toolchain.include,
       to_string(:erlang.system_info(:system_architecture)),
       to_string(:erlang.system_info(:version))

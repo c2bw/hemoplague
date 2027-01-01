@@ -5,11 +5,16 @@ defmodule Hemoplague.Native do
   alias Hemoplague.{Library, Type}
 
   @enforce_keys [:name, :function, :parameters, :result, :fails?, :doc, :schedule, :file, :line]
-  # `needs` are `:vm` and `{:sender, service, type of the messages}`.
-  defstruct @enforce_keys ++ [needs: [], raise?: false]
+  # The largest number that fits everywhere.
+  @max 0x7FFFFFFFFFFFFFFF
 
-  @schedules [:normal, :dirty_cpu, :thread]
-  def schedules, do: @schedules
+  # `needs` are `:vm` and `{:sender, service, type of the messages}`.
+  defstruct @enforce_keys ++ [needs: [], raise?: false, max_steps: nil]
+
+  @doc "Whether an option `:schedule` is valid. `schedules/0` says what is."
+  def schedule?({:dirty_cpu, [above: size]}), do: is_integer(size) and size in 0..@max
+  def schedule?(schedule), do: schedule in [:normal, :dirty_cpu, :thread]
+  def schedules, do: ":normal, :dirty_cpu, {:dirty_cpu, above: size} or :thread"
 
   # Names end up in generated Blood and C, so only plain identifiers get through.
   @name ~r/\A[a-z_][A-Za-z0-9_]*[?!]?\z/
@@ -30,21 +35,30 @@ defmodule Hemoplague.Native do
 
     opts =
       case Keyword.keyword?(opts) &&
-             Keyword.validate(opts, [:function, schedule: schedule, raise: false]) do
+             Keyword.validate(opts, [:function, :max_steps, schedule: schedule, raise: false]) do
         {:ok, opts} ->
           opts
 
         _ ->
           fail.(
-            "native #{inspect(name)} takes the options :function, :schedule and :raise, " <>
-              "got: #{inspect(opts)}"
+            "native #{inspect(name)} takes the options :function, :schedule, :max_steps and " <>
+              ":raise, got: #{inspect(opts)}"
           )
       end
 
-    if opts[:schedule] not in @schedules do
+    if not schedule?(opts[:schedule]) do
       fail.(
-        ":schedule of native #{inspect(name)} must be :normal, :dirty_cpu or :thread, " <>
+        ":schedule of native #{inspect(name)} must be #{schedules()}, " <>
           "got: #{inspect(opts[:schedule])}"
+      )
+    end
+
+    steps = opts[:max_steps]
+
+    if Keyword.has_key?(opts, :max_steps) and not (is_integer(steps) and steps in 1..@max) do
+      fail.(
+        ":max_steps of native #{inspect(name)} must be an integer from 1 to #{@max}, " <>
+          "got: #{inspect(steps)}"
       )
     end
 
@@ -93,7 +107,8 @@ defmodule Hemoplague.Native do
           )
         end
 
-        %{new(name, function, found, opts[:schedule], env) | raise?: opts[:raise] == true}
+        native = new(name, function, found, opts[:schedule], env)
+        %{native | raise?: opts[:raise] == true, max_steps: steps}
     end
   end
 

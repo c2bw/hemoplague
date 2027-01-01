@@ -68,6 +68,66 @@ HP_UNUSED static void hp_report_time(ErlNifEnv *env, ErlNifTime start)
         enif_consume_timeslice(env, percent > 100 ? 100 : (int)percent);
 }
 
+/* Only in development, see the setting :warn_slow. */
+#ifdef HP_WARN_SLOW
+#include <stdatomic.h>
+
+/* Writes to the log when a native has held a normal scheduler for more than a millisecond for the
+ * third time. One slow call may only mean that the machine was busy. The process `logger` takes
+ * such messages from the VM itself. */
+HP_UNUSED static void hp_warn_slow(ErlNifEnv *env, ErlNifTime start, atomic_uint *calls,
+                                   const char *function)
+{
+    ErlNifTime time = enif_monotonic_time(ERL_NIF_USEC) - start;
+    ErlNifPid logger;
+    char text[512];
+
+    if (time <= 1000 || enif_thread_type() != ERL_NIF_THR_NORMAL_SCHEDULER ||
+        atomic_fetch_add(calls, 1) != 2 ||
+        !enif_whereis_pid(env, enif_make_atom(env, "logger"), &logger))
+        return;
+    enif_snprintf(text, sizeof(text),
+                  "%s has held a normal scheduler for more than 1 ms in three calls, the last time "
+                  "for %lu.%lu ms. Other processes have to wait meanwhile. Consider the option "
+                  "schedule: :dirty_cpu of `native`, or {:dirty_cpu, above: size} if only large "
+                  "arguments take long. To turn this off: config :hemoplague, warn_slow: false",
+                  function, (unsigned long)(time / 1000), (unsigned long)(time % 1000 / 100));
+    ERL_NIF_TERM meta = enif_make_new_map(env);
+    enif_make_map_put(env, meta, enif_make_atom(env, "time"),
+                      enif_make_int64(env, enif_time_offset(ERL_NIF_USEC) +
+                                               enif_monotonic_time(ERL_NIF_USEC)), &meta);
+    enif_send(env, &logger, NULL,
+              enif_make_tuple5(env, enif_make_atom(env, "log"), enif_make_atom(env, "warning"),
+                               enif_make_string(env, "~ts", ERL_NIF_LATIN1),
+                               enif_make_list1(env, hp_binary(env, text)), meta));
+}
+#endif
+
+/* Whether the sizes of the arguments add up to more than `limit`: the bytes of binaries, also of
+ * those directly in a list, and the number of elements in lists and maps. Stops counting there. */
+HP_UNUSED static bool hp_larger(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[], uint64_t limit)
+{
+    uint64_t total = 0;
+    for (int i = 0; i < argc && total <= limit; i++) {
+        ErlNifBinary binary;
+        ERL_NIF_TERM head, tail = argv[i];
+        size_t size;
+        if (enif_is_binary(env, argv[i])) {
+            if (enif_inspect_binary(env, argv[i], &binary))
+                total += binary.size;
+        } else if (enif_get_map_size(env, argv[i], &size)) {
+            total += size;
+        } else {
+            while (total <= limit && enif_get_list_cell(env, tail, &head, &tail)) {
+                total++;
+                if (enif_is_binary(env, head) && enif_inspect_binary(env, head, &binary))
+                    total += binary.size;
+            }
+        }
+    }
+    return total > limit;
+}
+
 static ERL_NIF_TERM hp_exception(ErlNifEnv *env, const char *module, ERL_NIF_TERM *keys,
                                  ERL_NIF_TERM *values, size_t count)
 {

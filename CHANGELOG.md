@@ -5,6 +5,9 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 ## Unreleased
 
 - A `[u8]` in a result that is a part of a `[u8]` argument is no longer copied, also in lists, tuples, structs and enums. Elixir gets a part of the original binary, as from `binary_part/3`. Such a part keeps the whole binary in memory: use `:binary.copy/1` if you hold a small one for long. Parts of up to 64 bytes are still copied.
+- `native :parse, max_steps: 1_000_000` ends a call with a `Hemoplague.TrapError` after that many steps, also in an endless loop or a recursion that would exhaust the stack.
+- `schedule: {:dirty_cpu, above: 10_000}` uses a dirty scheduler only for calls with large arguments.
+- In development and tests, a native writes a warning to the log when it has held a normal scheduler for more than a millisecond in three calls. `config :hemoplague, warn_slow: false` turns this off.
 - The safety guide says how to enlarge the stack of dirty schedulers.
 
 ## 0.1.6 (2027-01-01)

@@ -15,7 +15,15 @@ defmodule Hemoplague.Toolchain do
          {:ok, blood} <- blood(),
          {:ok, cc} <- cc(),
          {:ok, include} <- erlang_include() do
-      {:ok, %{blood: blood, cc: cc, include: include, target: target, cpu: cpu()}}
+      {:ok,
+       %{
+         blood: blood,
+         cc: cc,
+         include: include,
+         target: target,
+         cpu: cpu(),
+         warn_slow: warn_slow?()
+       }}
     end
   end
 
@@ -57,6 +65,9 @@ defmodule Hemoplague.Toolchain do
 
   @doc "Blood's name for a target."
   def blood_target(target), do: String.replace(target, "-linux-", "-unknown-linux-")
+
+  @doc "Whether natives say so in the log when they hold a normal scheduler for long."
+  def warn_slow?, do: Application.get_env(:hemoplague, :warn_slow, Mix.env() != :prod) == true
 
   @doc "The processor to build for, or nil for the default of Blood."
   def cpu, do: Application.get_env(:hemoplague, :cpu) || presence(System.get_env("BLOOD_CPU"))

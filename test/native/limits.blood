@@ -1,0 +1,49 @@
+/// Limits and schedulers.
+namespace limits
+
+pub struct Problem { n: u64 }
+pub struct Tally { priv n: u64 }
+pub service Steps { fn send(to: beam.Pid, message: u64) -> bool }
+
+fn round(x: u64) -> u64 { x.wrapping_mul(6364136223846793005).wrapping_add(1) }
+
+/// Works for as long as it is told.
+pub fn spin(rounds: u64) -> u64 {
+    let x: u64 = 1
+    for _ in 0..rounds { x = round(x) }
+    x
+}
+pub fn spin_over(data: [u8], rounds: u64) -> u64 { spin(rounds).wrapping_add(data.len()) }
+fn down(n: u64, seed: u64) -> u64 {
+    if n == 0 { return seed }
+    let below = down(n - 1, round(seed))
+    below.wrapping_mul(17) ^ n
+}
+pub fn deep(n: u64) -> u64 { down(n, 1) }
+
+pub fn cut(data: [u8], name: str, rounds: u64) -> (view str, [u8]) {
+    let _ = spin(rounds)
+    (name, data[1..data.len()])
+}
+pub fn checked(n: u64) -> u64 fails { Problem } {
+    if n > 10 { fail Problem { n } }
+    spin(n)
+}
+pub fn nothing(rounds: u64) { let _ = spin(rounds) }
+
+pub fn tally() -> Tally { Tally { n: 0 } }
+pub fn add(mut tally: Tally, n: u64) -> u64 {
+    let _ = spin(n)
+    tally.n += n
+    tally.n
+}
+pub fn value(tally: Tally) -> u64 { tally.n }
+pub fn finish(move tally: Tally, more: Vec<u64>) -> u64 { tally.n + more.len() }
+pub fn report(to: beam.Pid, n: u64) -> u64 needs { Steps, beam.Vm } {
+    let _ = Steps.send(to, n)
+    if beam.Vm.cancelled() { return 0 }
+    spin(n)
+}
+
+/// Whether the work is small enough for any scheduler is up to Elixir.
+pub fn sizes(parts: Vec<Vec<u8>>, names: Map<str, u64>) -> u64 { parts.len() + names.len() }

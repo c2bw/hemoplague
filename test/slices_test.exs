@@ -35,8 +35,8 @@ defmodule Hemoplague.SlicesTest do
     for size <- [0, 1, 64] do
       slice = Slices.part(data, 5, 5 + size)
       assert slice == binary_part(data, 5, size)
-      # OTP 27 counts whole words.
-      assert kept(slice) <= 64
+      # OTP 27 gives the size of such small binaries in bits.
+      assert kept(slice) <= 8 * size
     end
 
     assert_shared(Slices.part(data, 5, 70), binary_part(data, 5, 65))

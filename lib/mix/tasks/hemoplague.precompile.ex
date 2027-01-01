@@ -35,6 +35,7 @@ defmodule Mix.Tasks.Hemoplague.Precompile do
     # The libraries must come from here, not from an earlier release.
     System.put_env("HEMOPLAGUE_BUILD", "1")
     if cpu = Toolchain.portable_cpu(), do: System.put_env("BLOOD_CPU", cpu)
+    Application.put_env(:hemoplague, :warn_slow, false)
     Mix.Task.run("compile", ["--force"])
     File.mkdir_p!(directory)
 

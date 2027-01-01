@@ -25,10 +25,12 @@ defmodule Hemoplague.BuildTest do
       assert File.read!(Path.join(work, "nif.c")) =~ "ERL_NIF_INIT(#{module}"
       assert File.read!(Path.join(work, "hemoplague_bindings/bindings.blood")) =~ hd(namespaces)
 
-      for compiler <- ["gcc", "clang"], path = System.find_executable(compiler) do
+      for compiler <- ["gcc", "clang"],
+          path = System.find_executable(compiler),
+          define <- ["-DHP_WARN_SLOW", "-DHP_OTHER"] do
         args =
           ~w(-std=c11 -O2 -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror -fPIC -c nif.c) ++
-            ["-DHP_BUILD=\"x\"", "-o", Path.join(tmp_dir, "nif.o"), "-isystem", include] ++
+            [define, "-DHP_BUILD=\"x\"", "-o", Path.join(tmp_dir, "nif.o"), "-isystem", include] ++
             ["-I", Path.expand("priv/include")]
 
         assert {"", 0} = Toolchain.run(path, args, cd: work)
