@@ -2,7 +2,7 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
-## Unreleased
+## 0.1.8 (2027-01-02)
 
 - An argument with both a resource and a type that contains itself is no longer refused for having too many levels. Before, that could happen with any value, depending on the thread.
 - The typespec of types that contain each other, such as those of a syntax tree, has `term()` where one of them is inside another. Before, it listed every way from one to another, which could make the compiler take very long.
