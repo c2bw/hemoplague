@@ -59,6 +59,8 @@ defmodule Hemoplague.Codegen do
     encoders = Type.closure(Enum.map(terms, & &1.result) ++ messages, types)
 
     used = Enum.uniq(decoders ++ encoders)
+    # The binaries of view_terms.blood come first.
+    described = for type <- [:binary | decoders], do: {type, Type.describe(type, types)}
 
     structs =
       for {:struct, name} <- used, %{fields: [_ | _]} = struct <- [types[name]], do: shape(struct)
@@ -92,8 +94,8 @@ defmodule Hemoplague.Codegen do
       encoders: index(Enum.filter(encoders, &helper?/1)),
       resources: index(for {:resource, name} <- used, do: name),
       shapes: index(shapes),
-      # The binaries of view_terms.blood come first.
-      descriptions: index(Enum.uniq(Enum.map([:binary | decoders], &Type.describe(&1, types)))),
+      described: Map.new(described),
+      descriptions: index(Enum.uniq(Enum.map(described, &elem(&1, 1)))),
       atoms:
         index(Enum.uniq([nil, true, false, :ok, :error, :__struct__, :__exception__ | atoms]))
     }
@@ -304,7 +306,7 @@ defmodule Hemoplague.Codegen do
         :key -> {4, value}
       end
 
-    "Nif.wrong_at(env, #{kind}, #{value}, #{plan.descriptions[Type.describe(type, plan.types)]}); "
+    "Nif.wrong_at(env, #{kind}, #{value}, #{plan.descriptions[plan.described[type]]}); "
   end
 
   # How a term is taken apart: `{:each, type}` for lists, or the cases of the term, each with a
@@ -575,12 +577,14 @@ defmodule Hemoplague.Codegen do
         do: """
         let term = try { #{encode(type, "message", plan) |> String.replace("(env, ", "(own, ")} } catch { Stop { .. } => 0 }
                 let sent = Nif.message_send(env, own, beam.pid_raw(to), term) != 0
-                assert term != 0
+                message#{index}_has_nan_or_too_many_levels(term == 0)
                 sent
         """,
         else: body
 
+    # The message of the trap has the name of the function, which is all that Blood says.
     """
+    fn message#{index}_has_nan_or_too_many_levels(wrong: bool) { assert !wrong }
     layer Sender#{index}(env: u64): #{service} needs { Nif } {
         fn send(to: beam.Pid, message: #{Type.blood(type)}) -> bool {
             let own = Nif.message_new()
@@ -694,8 +698,13 @@ defmodule Hemoplague.Codegen do
   end
 
   defp decode_body({:enum, name}, plan) do
+    fits? = &deep?(Enum.take(plan.types[name].variants, &1), plan)
+    all = plan.types[name].variants
+    bare? = Enum.any?(all, &match?(%{payload: {:bare, _}}, &1))
+    start = if bare? and fits?.(length(all) - 1), do: "let hp_deep = Nif.deep()\n", else: ""
+
     variants =
-      for {variant, index} <- Enum.with_index(plan.types[name].variants) do
+      for {variant, index} <- Enum.with_index(all) do
         path = "#{name}.#{variant.name}"
         tag = atom(plan, variant.atom)
 
@@ -708,8 +717,8 @@ defmodule Hemoplague.Codegen do
 
             # A variant before this one may have been too deep, which no longer matters.
             fits =
-              if index > 0 and deep?(Enum.take(plan.types[name].variants, index), plan),
-                do: "let x = #{decoded}; Nif.fits(); return #{path}(x)",
+              if fits?.(index),
+                do: "let hp_value = #{decoded}; Nif.fits(hp_deep); return #{path}(hp_value)",
                 else: "return #{path}(#{decoded})"
 
             "try { #{fits} } catch { BadTerm {} => { Nif.right() } }\n"
@@ -741,7 +750,7 @@ defmodule Hemoplague.Codegen do
         end
       end
 
-    IO.iodata_to_binary([variants, "fail BadTerm {}"])
+    IO.iodata_to_binary([start, variants, "fail BadTerm {}"])
   end
 
   # Whether reading one of these variants counts levels.
@@ -984,6 +993,8 @@ defmodule Hemoplague.Codegen do
 
     parameters =
       Enum.map_join(Enum.zip(native.parameters, names), ", ", fn
+        # As in the function itself: a result that borrows from `view str` can be refused.
+        {%{mode: :read, type: :string_view}, name} -> "#{name}: str"
         {%{mode: :read, type: type}, name} -> "#{name}: #{Type.blood(type)}"
         {%{mode: mode, type: type}, name} -> "#{mode} #{name}: #{Type.blood(type)}"
       end)
@@ -1200,7 +1211,11 @@ defmodule Hemoplague.Codegen do
   defp held?(native, plan), do: Enum.any?(native.parameters, &Type.resource?(&1.type, plan.types))
 
   defp alone?(native, plan),
-    do: Enum.any?(native.parameters, &(&1.mode != :read or nested?(&1.type, plan)))
+    do:
+      Enum.any?(
+        native.parameters,
+        &(Type.resource?(&1.type, plan.types) and (&1.mode != :read or nested?(&1.type, plan)))
+      )
 
   defp nested?({:resource, _}, _), do: false
   defp nested?(type, plan), do: Type.resource?(type, plan.types)
@@ -1452,6 +1467,7 @@ defmodule Hemoplague.Codegen do
             case HP_ONLY_READ:
                 #{raises("ArgumentError", string("#{label} was given a resource that can only be read now: an earlier call trapped while reading it"))}
             }
+        #{if scan != "", do: "    hp_scanned();"}
         """
       else
         []

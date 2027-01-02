@@ -151,4 +151,31 @@ defmodule Hemoplague.RecursiveTest do
     assert Macro.to_string(spec) =~ "{:t7, term()}"
     assert :erts_debug.flat_size(spec) < 1000
   end
+
+  test "an error about levels survives an enum inside of another one" do
+    alias Hemoplague.Test.Shadow
+    deep = Enum.reduce(1..70, {:leaf, 1}, fn _, tree -> {:node, [tree]} end)
+    assert Shadow.guess(deep) == deep
+    assert Shadow.outer({:leaf, 1}) == 1
+    assert Shadow.outer({deep, 5}) == 5
+    assert_raise ArgumentError, ~r/too many levels/, fn -> Shadow.outer(deep) end
+    assert_raise ArgumentError, ~r/must be one of/, fn -> Shadow.outer({deep, :x}) end
+  end
+
+  test "describing many types that contain each other takes little work" do
+    types =
+      Map.new(0..59, fn i ->
+        variants =
+          for j <- 1..3, name = "t#{rem(i + j, 60)}" do
+            %{name: name, atom: String.to_atom(name), payload: {:positional, [{:enum, name}]}}
+          end
+
+        {"t#{i}", %{kind: :enum, variants: variants}}
+      end)
+
+    {:reductions, before} = Process.info(self(), :reductions)
+    assert Hemoplague.Type.describe({:enum, "t0"}, types) =~ "{:t1, _}"
+    {:reductions, later} = Process.info(self(), :reductions)
+    assert later - before < 200_000
+  end
 end

@@ -63,3 +63,16 @@ pub enum Tree { Leaf(i64), Node(Vec<Tree>) }
 /// Untagged. A tree that is too deep is still a term.
 pub enum Guess { Known(Tree), Unknown(beam.Term) }
 pub fn known(x: Guess, names: Vec<str>) -> bool { match x { .Known(_) => names.len() > 0, .Unknown(_) => false } }
+
+pub service Trees { fn send(to: beam.Pid, message: Tree) -> bool }
+/// Sends from `depth` nested calls.
+pub fn send_from(to: beam.Pid, tree: Tree, depth: u64) -> u64 needs { Trees } {
+    if depth == 0 { return if Trees.send(to, tree) { 1 } else { 0 } }
+    send_from(to, tree, depth - 1) + depth % 2
+}
+/// Sends `levels` levels.
+pub fn send_tree(to: beam.Pid, levels: u64) -> bool needs { Trees } {
+    let tree = Tree.Leaf(1)
+    for _ in 1..levels { tree = Tree.Node([tree]) }
+    Trees.send(to, tree)
+}

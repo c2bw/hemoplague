@@ -53,6 +53,12 @@ defmodule Hemoplague.Native do
       )
     end
 
+    if not is_boolean(opts[:raise]) do
+      fail.(
+        ":raise of native #{inspect(name)} must be true or false, got: #{inspect(opts[:raise])}"
+      )
+    end
+
     steps = opts[:max_steps]
 
     if Keyword.has_key?(opts, :max_steps) and not (is_integer(steps) and steps in 1..@max) do
@@ -115,9 +121,15 @@ defmodule Hemoplague.Native do
   @doc "Binds every function directly in the namespace that Elixir can call."
   def all(%Library{} = library, schedule, env) do
     for {function, %{result: _} = found} <- Enum.sort(library.functions),
-        function =~ @name,
+        function =~ @name and not reserved?(function, length(found.parameters)),
         do: new(String.to_atom(function), function, found, schedule, env)
   end
+
+  @doc "Whether Elixir refuses a definition of this name."
+  def reserved?("when", 2), do: true
+  def reserved?("module_info", arity), do: arity in [0, 1]
+  def reserved?("__info__", 1), do: true
+  def reserved?(_, _), do: false
 
   defp new(name, function, found, schedule, env) do
     %__MODULE__{

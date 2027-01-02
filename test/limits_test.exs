@@ -29,6 +29,7 @@ defmodule Hemoplague.LimitsTest do
     test "works for every kind of argument and result" do
       assert Limits.cut("abc", "name", 1) == {"name", "bc"}
       exceeded(fn -> Limits.cut("abc", "name", 1_000_000) end)
+      assert Limits.beside("a", "text") == {<<1>>, "text"}
       assert {:ok, _} = Limits.checked(1)
       assert Limits.checked(11) == {:error, %{n: 11}}
       assert is_integer(Limits.checked!(1))

@@ -258,4 +258,18 @@ defmodule Hemoplague.VmTest do
       Vm.known(deep, [:x])
     end
   end
+
+  test "a job can send a value with levels from a deep recursion" do
+    tree = {:node, [{:leaf, 1}]}
+    assert Job.await(Vm.send_from(self(), tree, 10_000)) == 5001
+    assert_received ^tree
+  end
+
+  test "a message with too many levels says so" do
+    assert Vm.send_tree(self(), 64)
+    assert_received {:node, _}
+
+    error = assert_raise Hemoplague.TrapError, fn -> Vm.send_tree(self(), 65) end
+    assert Exception.message(error) =~ "has_nan_or_too_many_levels"
+  end
 end

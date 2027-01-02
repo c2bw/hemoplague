@@ -8,8 +8,19 @@ Until 1.0, minor versions may change the API. Such changes are listed here.
 - The typespec of types that contain each other, such as those of a syntax tree, has `term()` where one of them is inside another. Before, it listed every way from one to another, which could make the compiler take very long.
 - With `:target` or `HEMOPLAGUE_TARGET`, precompiled libraries are those for that system. Before, they were those for the system of the build.
 - `HEMOPLAGUE_TARGET` can name the system of the build itself without a C compiler in `CC`, also on Linux with glibc.
-- Precompiled libraries are downloaded through the proxy in `HTTPS_PROXY` or `HTTP_PROXY`, except from hosts in `NO_PROXY`.
+- Precompiled libraries are downloaded through the HTTP proxy in `HTTPS_PROXY` or `HTTP_PROXY`, except from hosts in `NO_PROXY`. Other kinds of proxies, such as SOCKS, are refused with a message.
 - A wrong argument is no longer reported as having too many levels because a variant of an `:untagged` enum before it had.
+- A module no longer compiles if it declares a `native` and defines a function with the same name and arity. Before, the native replaced the function, often silently.
+- A damaged store of Blood in the cache no longer makes every build fail. Hemoplague then starts with an empty one.
+- After a trap, a resource that the call only read can still be read if another parameter has `move`, such as `move text: str`. Before, it was lost.
+- A call that is refused for too many levels never loses the resources in its arguments. Before, that could happen with a very large type.
+- `max_steps` works for functions whose result has a part of a `str` argument beside other values.
+- Jobs can send values of types that contain themselves from a deep recursion. If a message has NaN or too many levels, the trap says so.
+- Directories with names such as `[app]` or `{a,b}` work as the place of a project or as `:source`. Before, old libraries stayed in `_build` of such a project.
+- Code in `~B` gets the namespace `match_native` in a module such as `MyApp.Match`, as Blood does not allow its keywords there. `mix hemoplague.new` does the same.
+- Functions called `when`, `module_info` or `__info__` are skipped with a note. Before, the module did not compile.
+- Wrong values for `:raise`, `:namespace` and `:structs` are reported with their place.
+- `mix hemoplague.doctor` leaves nothing in the cache, and an empty `HEMOPLAGUE_CACHE` is the same as none.
 
 ## 0.1.7 (2027-01-01)
 

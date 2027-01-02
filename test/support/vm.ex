@@ -20,6 +20,7 @@ defmodule Hemoplague.Test.Vm do
   native :cell_term_in_thread, function: "cell_term", schedule: :thread
   native :count_in_thread, function: "count", schedule: :thread
   native :ratio_in_thread, function: "ratio", schedule: :thread
+  native :send_from, schedule: :thread
   native :wait, schedule: :thread
   native :hold, schedule: :thread
   # Discovery binds what no `native` names.

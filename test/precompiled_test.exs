@@ -84,18 +84,19 @@ defmodule Hemoplague.PrecompiledTest do
     assert output =~ "/v1/#{name}"
 
     # Through a proxy, which is the only one that knows the file.
-    proxy = proxy!(File.read!(Path.join([www, "v1", name])))
+    content = File.read!(Path.join([www, "v1", name]))
+    proxy = serve!(fn _ -> reply(content) end)
     address = "http://me:secret@127.0.0.1:#{proxy}"
-    user = [{"HTTP_PROXY", address}, {"http_proxy", nil}, {"NO_PROXY", nil}, {"no_proxy", nil}]
+    user = [{"HTTP_PROXY", address}]
     assert {output, 0} = Consumer.mix(app, ["compile"], user ++ fresh.("cache4"))
     assert output =~ "Downloading"
-    assert_received {:proxy, "GET http://127.0.0.1:" <> _ = request}
+    assert_received {:request, "GET http://127.0.0.1:" <> _ = request}
     assert request =~ ~r/proxy-authorization: Basic #{Base.encode64("me:secret")}/i
 
     code = ~s|IO.inspect(elem(Hemoplague.Precompiled.download("https://example.invalid/a"), 0))|
-    user = [{"HTTPS_PROXY", address}, {"https_proxy", nil}] ++ user
+    user = [{"HTTPS_PROXY", address} | user]
     assert {":error", _, 0} = Consumer.run(app, code, user)
-    assert_received {:proxy, "CONNECT example.invalid:443" <> _}
+    assert_received {:request, "CONNECT example.invalid:443" <> _}
 
     # A file that is not the published one.
     artifact = Path.join([www, "v1", name])
@@ -123,20 +124,17 @@ defmodule Hemoplague.PrecompiledTest do
     :inets.stop(:httpd, server)
   end
 
-  # Answers each request with `body`, and sends it to the test.
-  defp proxy!(body) do
+  # Answers each request with what `answer` gives for it, and sends the request to the test.
+  defp serve!(answer, options \\ [ip: {127, 0, 0, 1}]) do
     test = self()
-    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, listener} = :gen_tcp.listen(0, options ++ [:binary, active: false])
 
     spawn_link(fn ->
       for _ <- Stream.cycle([:ok]) do
         {:ok, socket} = :gen_tcp.accept(listener)
-        send(test, {:proxy, request(socket, "")})
-
-        head =
-          "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: #{byte_size(body)}\r\n\r\n"
-
-        :gen_tcp.send(socket, [head, body])
+        request = request(socket, "")
+        send(test, {:request, request})
+        :gen_tcp.send(socket, answer.(request))
         :gen_tcp.close(socket)
       end
     end)
@@ -156,34 +154,141 @@ defmodule Hemoplague.PrecompiledTest do
 
   test "the settings for a proxy" do
     settings = &Precompiled.proxy(&1, fn name -> &2[name] end)
-    assert settings.("https://a.b/c", %{}) == {:ok, nil}
-    assert settings.("https://a.b/c", %{"HTTP_PROXY" => "http://p:1"}) == {:ok, nil}
-    assert settings.("https://a.b/c", %{"HTTPS_PROXY" => ""}) == {:ok, nil}
+    https = "https://a.b/c"
+    assert settings.(https, %{}) == {:ok, nil}
+    assert settings.(https, %{"HTTP_PROXY" => "http://p:1"}) == {:ok, nil}
+    assert settings.(https, %{"HTTPS_PROXY" => ""}) == {:ok, nil}
 
-    assert settings.("https://a.b/c", %{"https_proxy" => "p:3128"}) ==
-             {:ok, %{address: {~c"p", 3128}, auth: nil}}
-
-    assert settings.("http://a.b/c", %{"HTTP_PROXY" => "http://u%40x:y:z@p:8080/"}) ==
-             {:ok, %{address: {~c"p", 8080}, auth: {~c"u@x", ~c"y:z"}}}
-
-    assert {:error, message} = settings.("http://a.b/c", %{"HTTP_PROXY" => "http://"})
-    assert message =~ "HTTP_PROXY"
-
-    for {no_proxy, direct?} <- [
-          {"*", true},
-          {"x.y, a.b", true},
-          {".b", true},
-          {"*.b", true},
-          {"b", true},
-          {"a.b:443", true},
-          {"x.a.b", false},
-          {".a.b.c", false},
-          {"", false}
+    for {value, address, auth} <- [
+          {"p:3128", {"p", 3128}, nil},
+          {"http://p", {"p", 80}, nil},
+          {"HTTP://p:80/", {"p", 80}, nil},
+          {"http://[::1]:81", {"::1", 81}, nil},
+          {"http://u%40x:y:z@p:8080/", {"p", 8080}, {"u@x", "y:z"}},
+          {"http://u:a#b/c@d€@p:8080", {"p", 8080}, {"u", "a#b/c@d€"}}
         ] do
-      env = %{"HTTPS_PROXY" => "http://p:1", "NO_PROXY" => no_proxy}
-      assert {no_proxy, settings.("https://a.b/c", env) == {:ok, nil}} == {no_proxy, direct?}
+      assert {:ok, %{address: ^address, auth: ^auth}} =
+               settings.(https, %{"https_proxy" => value})
+    end
+
+    for value <- [
+          "socks5://p:1",
+          "https://u:secret@p:1",
+          "http://",
+          "http://p:abc",
+          "http://p:70000",
+          "http://p/x"
+        ] do
+      assert {:error, message} = settings.(https, %{"HTTPS_PROXY" => value})
+      assert message =~ "HTTPS_PROXY is not the address of an HTTP proxy"
+      refute message =~ "secret"
     end
   end
+
+  test "NO_PROXY" do
+    for {no_proxy, url, direct?} <- [
+          {"*", "https://a.b/", true},
+          {"x.y, a.b", "https://a.b/", true},
+          {"x.y\n\ta.b", "https://a.b/", true},
+          {".b", "https://a.b/", true},
+          {"*.b", "https://a.b/", true},
+          {"b", "https://a.b/", true},
+          {"A.b", "https://a.B/", true},
+          {"a.b:443", "https://a.b/", true},
+          {"a.b:80", "https://a.b/", false},
+          {"x.a.b", "https://a.b/", false},
+          {".a.b.c", "https://a.b/", false},
+          {"", "https://a.b/", false},
+          {"::1", "https://[::1]/", true},
+          {"[::1]", "https://[::1]/", true},
+          {"[::1]:443", "https://[::1]/", true},
+          {"[::1]:80", "https://[::1]/", false},
+          {"fe80::ab:1234", "https://[fe80::ab:1234]/", true},
+          {"fe80::/10", "https://[fe80::1]/", true},
+          {"10.0.0.0/8", "https://10.1.2.3/", true},
+          {"10.0.0.0/8", "https://11.1.2.3/", false},
+          {"10.0.0.0/8", "https://a.b/", false},
+          {"10.0.0.0/99", "https://10.0.0.0/", false},
+          {"0.1", "https://10.0.0.1/", false}
+        ] do
+      env = %{"HTTPS_PROXY" => "http://p:1", "NO_PROXY" => no_proxy}
+      {:ok, proxy} = Precompiled.proxy(url, &env[&1])
+      assert {no_proxy, url, proxy == nil} == {no_proxy, url, direct?}
+    end
+  end
+
+  # The variables belong to the whole VM, so each call is in one of its own.
+  defp download(urls, env) do
+    unset =
+      for name <- ~w(http_proxy https_proxy no_proxy),
+          n <- [name, String.upcase(name)],
+          do: {n, nil}
+
+    code = """
+    Mix.start()
+    for url <- #{inspect(urls)} do
+      {time, result} = :timer.tc(fn -> Hemoplague.Precompiled.download(url) end, :second)
+      IO.puts(inspect({time < 20, result}))
+    end
+    """
+
+    {output, 0} =
+      System.cmd("elixir", ["-pa", Mix.Project.compile_path(), "-e", code],
+        env: Map.to_list(Map.merge(Map.new(unset), Map.new(env))),
+        stderr_to_stdout: true
+      )
+
+    output
+  end
+
+  test "a proxy that hangs up or refuses is reported at once" do
+    silent = serve!(fn _ -> "" end)
+    full = serve!(fn _ -> "HTTP/1.1 407 No\r\ncontent-length: 0\r\n\r\n" end)
+
+    for {port, message} <- [{silent, ":closed"}, {full, "a user name and a password"}] do
+      output =
+        download(["https://a.test/x?secret"], [{"HTTPS_PROXY", "u:hidden@127.0.0.1:#{port}"}])
+
+      assert output =~
+               "{true, {:error, \"https://a.test/x could not be downloaded through the proxy"
+
+      assert output =~ "127.0.0.1:#{port}: "
+      assert output =~ message
+      refute output =~ "hidden"
+    end
+  end
+
+  test "each address of a redirect has its own way" do
+    target = serve!(fn _ -> reply("direct") end)
+    proxy = serve!(fn "GET http://a.test/" <> _ -> redirect("http://127.0.0.1:#{target}/x") end)
+    loop = serve!(fn _ -> redirect("/again") end)
+    env = [{"HTTP_PROXY", "http://ü:€@127.0.0.1:#{proxy}"}, {"NO_PROXY", "127.0.0.0/8"}]
+    output = download(["http://a.test/", "http://127.0.0.1:#{loop}/"], env)
+    assert output =~ ~s({true, {:ok, "direct"}})
+    assert output =~ "redirects too often"
+    assert_received {:request, "GET http://a.test/" <> _ = request}
+    assert request =~ Base.encode64("ü:€")
+  end
+
+  test "a proxy with an address of IPv6" do
+    case :gen_tcp.listen(0, [:inet6, ip: {0, 0, 0, 0, 0, 0, 0, 1}]) do
+      {:ok, socket} ->
+        :gen_tcp.close(socket)
+        port = serve!(fn _ -> reply("six") end, [:inet6, ip: {0, 0, 0, 0, 0, 0, 0, 1}])
+        assert download(["http://a.test/"], [{"http_proxy", "http://[::1]:#{port}"}]) =~ ~s("six")
+
+      # Some containers have none.
+      {:error, _} ->
+        :ok
+    end
+  end
+
+  defp reply(body),
+    do:
+      "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: #{byte_size(body)}\r\n\r\n#{body}"
+
+  defp redirect(to),
+    do: "HTTP/1.1 302 Found\r\nconnection: close\r\nlocation: #{to}\r\ncontent-length: 0\r\n\r\n"
 
   test "targets" do
     for {architecture, target} <- [

@@ -18,6 +18,10 @@ defmodule Hemoplague.CompileErrorTest do
             {"native :add, shedule: :normal",
              ~r/takes the options :function, :schedule, :max_steps and :raise/},
             {"native :add\nnative :add", ~r/native add\/2 is declared twice/},
+            {"native :add, raise: :yes", ~r/:raise of native :add must be true or false/},
+            {"def add(a, 0), do: a\nnative :add", ~r/defines add\/2 itself/},
+            {"native :add\ndefoverridable add: 2\ndef add(a, b), do: super(a, b) + 1",
+             ~r/defines add\/2 itself/},
             {"native :ad", ~r/no public function `bad.ad`. Did you mean "add"\?/},
             {"native :f, function: \"f(); evil\"", ~r/no public function/},
             {"native :hidden", ~r/no public function `bad.hidden`/},
@@ -45,6 +49,7 @@ defmodule Hemoplague.CompileErrorTest do
           {"source: \"../x.blood\"", ~r/inside the project/},
           {"source: #{inspect(@types)}, optimize: 9", ~r/:optimize must be/},
           {"source: #{inspect(@types)}, namespace: \"a b\"", ~r/:namespace must be/},
+          {"source: #{inspect(@types)}, namespace: :bad", ~r/:namespace must be a string/},
           {"source: #{inspect(@types)}, namespace: \"good\"", ~r/must be one of .*: bad/},
           {"source: #{inspect(@types)}, schedule: :dirty_io", ~r/:schedule must be/},
           {"source: #{inspect(@types)}, discover: 1", ~r/:discover must be/},
@@ -113,10 +118,16 @@ defmodule Hemoplague.CompileErrorSourceTest do
   @tag :tmp_dir
   test "functions with names that Elixir cannot define are listed with the way out", context do
     source = context.tmp_dir |> Path.join("capital.blood") |> Path.relative_to_cwd()
-    File.write!(source, "namespace capital\npub fn Upper(x: i64) -> i64 { x }\n")
+
+    File.write!(
+      source,
+      "namespace capital\npub fn Upper(x: i64) -> i64 { x }\npub fn module_info() -> i64 { 1 }\n"
+    )
+
     error = compile_error("source: #{inspect(source)}", "")
     assert error.description =~ "`capital.Upper` has a name that starts with a capital letter"
     assert error.description =~ "native :upper, function: \"Upper\""
+    assert error.description =~ "`capital.module_info` has a name that Elixir keeps for itself"
   end
 
   test "an error in Blood code is reported at its place in the source" do
@@ -141,6 +152,8 @@ defmodule Hemoplague.CompileErrorStructsTest do
           {"[]", ~r/:structs must be a map/},
           {"%{\"terms.Nope\" => Hemoplague.Test.Person}", ~r/no public function uses a struct/},
           {"%{\"terms.Person\" => Enum}", ~r/Enum, given in :structs .* is not a struct/},
+          {"%{\"terms.Person\" => No.Such}",
+           ~r/No.Such, given in :structs .* could not be loaded/},
           {"%{\"terms.Person\" => Range}",
            ~r/%Range{} has the fields \[:first, :last, :step\], but terms.Person has \[:age, /}
         ] do

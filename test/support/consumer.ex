@@ -50,7 +50,14 @@ defmodule Hemoplague.Test.Consumer do
     [{"HEMOPLAGUE_BLOOD", script}]
   end
 
+  # Settings of the machine that would change what a test does.
+  @unset for name <- ~w(http_proxy https_proxy no_proxy hemoplague_target hemoplague_build),
+             name <- [name, String.upcase(name)],
+             do: {name, nil}
+
   def mix(directory, args, env \\ []) do
+    env = @unset |> Map.new() |> Map.merge(Map.new(env)) |> Map.to_list()
+
     System.cmd("mix", args,
       cd: directory,
       stderr_to_stdout: true,

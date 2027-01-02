@@ -47,3 +47,6 @@ pub fn report(to: beam.Pid, n: u64) -> u64 needs { Steps, beam.Vm } {
 
 /// Whether the work is small enough for any scheduler is up to Elixir.
 pub fn sizes(parts: Vec<Vec<u8>>, names: Map<str, u64>) -> u64 { parts.len() + names.len() }
+
+/// The result has a new value and a part of an argument.
+pub fn beside(other: str, text: str) -> (Vec<u8>, view str) { let _ = other.len(); ([1], text) }

@@ -70,6 +70,8 @@ defmodule Mix.Tasks.Hemoplague.Doctor do
         }
 
         {:ok, toolchain} = Toolchain.find()
+        # The next run has another directory, and so no use for the store of this one.
+        toolchain = Map.put(toolchain, :keep_store, false)
         directory = Path.join(work, "build")
         library = Builder.read_library!(build, toolchain, directory)
 

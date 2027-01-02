@@ -164,7 +164,8 @@ defmodule Hemoplague do
       end
 
   Several blocks in a module are one source. They must come before the first `native`. Without a
-  `namespace`, the code gets the last part of the name of the module, such as `native`. Errors and
+  `namespace`, the code gets the last part of the name of the module, such as `native`, or
+  `match_native` if that is a keyword of Blood. Errors and
   traps show the line in the Elixir file.
   '''
   defmacro sigil_B({:<<>>, meta, [code]}, []) do
@@ -269,6 +270,15 @@ defmodule Hemoplague do
     natives = declared ++ found
     if natives == [], do: fail!(env, "#{inspect(env.module)} declares no native")
     check_duplicates!(natives)
+
+    for native <- declared, replaced?(env.module, native) do
+      fail!(
+        native,
+        "#{inspect(env.module)} defines #{native.name}/#{Native.arity(native)} itself, and the " <>
+          "native would take its place. Rename one of them"
+      )
+    end
+
     interface = Precompiled.interface(natives)
 
     built =
@@ -362,6 +372,23 @@ defmodule Hemoplague do
       reraise error, __STACKTRACE__
   end
 
+  # Whether the module has other code for a native that it declares. A NIF replaces all clauses.
+  defp replaced?(module, native) do
+    case Module.get_definition(module, {native.name, Native.arity(native)}) do
+      {_, _, _, [{_, _, _, body}]} ->
+        not Enum.any?(
+          Macro.prewalker(body),
+          &match?({{:., _, [:erlang, :nif_error]}, _, _}, &1)
+        )
+
+      {_, _, _, _} ->
+        true
+
+      nil ->
+        false
+    end
+  end
+
   defp discover!(library, declared, schedule, env) do
     bound = Enum.map(declared, & &1.function)
     library = %{library | functions: Map.drop(library.functions, bound)}
@@ -378,7 +405,15 @@ defmodule Hemoplague do
            "`native :#{Macro.underscore(name)}, function: \"#{name}\"`"}
       end
 
-    skipped = Enum.sort(skipped ++ capital)
+    reserved =
+      for {name, %{parameters: parameters}} <- library.functions,
+          Native.reserved?(name, length(parameters)) do
+        {name,
+         "has a name that Elixir keeps for itself. Choose another: " <>
+           "`native :other_name, function: \"#{name}\"`"}
+      end
+
+    skipped = Enum.sort(skipped ++ capital ++ reserved)
     notes = Enum.map(skipped, fn {name, reason} -> "`#{library.namespace}.#{name}` #{reason}" end)
 
     case Native.all(library, schedule, env) do
@@ -431,6 +466,10 @@ defmodule Hemoplague do
 
     if opts[:discover] not in [nil, true, false] do
       fail!(env, ":discover must be true or false, got: #{inspect(opts[:discover])}")
+    end
+
+    if not (opts[:namespace] == nil or is_binary(opts[:namespace])) do
+      fail!(env, ":namespace must be a string, got: #{inspect(opts[:namespace])}")
     end
 
     precompiled = opts[:precompiled]
@@ -530,7 +569,12 @@ defmodule Hemoplague do
   # A Blood struct and its Elixir struct must have the same fields: every other one would get lost.
   defp check_structs!(library, env) do
     for {name, %{module: module, fields: fields}} when module != nil <- library.types do
-      Code.ensure_compiled!(module)
+      with {:error, reason} <- Code.ensure_compiled(module) do
+        fail!(
+          env,
+          "#{inspect(module)}, given in :structs for #{name}, could not be loaded: #{reason}"
+        )
+      end
 
       if not function_exported?(module, :__struct__, 0),
         do: fail!(env, "#{inspect(module)}, given in :structs for #{name}, is not a struct")
@@ -566,8 +610,7 @@ defmodule Hemoplague do
     if File.dir?(source),
       do:
         source
-        |> Path.join("**/*.blood")
-        |> Path.wildcard()
+        |> Hemoplague.Toolchain.wildcard("**/*.blood")
         |> Enum.filter(&(File.regular?(&1) and not (&1 =~ ~r"(_tests|_spec|/tests)\.blood\z"))),
       else: Enum.filter([source], &(Path.extname(&1) == ".blood" and File.regular?(&1)))
   end
@@ -610,7 +653,7 @@ defmodule Hemoplague do
           do: name
 
     if found == [] and build.inline != nil do
-      name = chosen || env.module |> Module.split() |> List.last() |> Macro.underscore()
+      name = chosen || Builder.namespace(inspect(env.module))
       {path, text} = build.inline
       %{build | inline: {path, "namespace #{name}; " <> text}, namespaces: [name]}
     else

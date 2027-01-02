@@ -487,31 +487,41 @@ void hp_term_wrong_at(uint64_t env, uint32_t kind, uint64_t value, uint32_t expe
 /* After a variant without a tag was tried, and another may fit. */
 void hp_term_right(void) { hp_place[0] = '\0'; }
 
-/* After another did fit, so that the depth of the first is no error. */
-void hp_term_fits(void) { hp_too_deep = false; }
+/* After another did fit, so that the depth of the first is no error. `deep` is what `hp_term_deep`
+ * gave before the first: the enum may itself be in a variant that was not the first. */
+uint32_t hp_term_deep(void) { return hp_too_deep; }
+void hp_term_fits(uint32_t deep) { hp_too_deep = deep != 0; }
 
 /* ---- Levels of types that contain themselves ---- */
 
 #define HP_MAX_LEVELS 64
 /* A level can need any amount of the stack, and that of a dirty scheduler has only 320 KB. */
 #define HP_MAX_STACK (128 * 1024)
+/* What a term may need more when it is read again, from a function with a larger frame. */
+#define HP_SPARE_STACK (16 * 1024)
 
-static _Thread_local struct { uint32_t level; uintptr_t start; } hp_nesting;
+static _Thread_local struct { uint32_t level; uintptr_t start; uintptr_t limit; } hp_nesting;
 
 static void hp_nest(void)
 {
     char here;
     hp_nesting.level = 0;
     hp_nesting.start = (uintptr_t)&here;
+    /* The thread of a job has more, and the code of the user may have used some before a message. */
+    hp_nesting.limit = hp_current != NULL ? HP_JOB_STACK / 2 : HP_MAX_STACK;
     hp_too_deep = false;
 }
+
+/* After all terms with resources were found to fit. They are then read again, which must not fail:
+ * the resources would be gone. */
+HP_UNUSED static void hp_scanned(void) { hp_nesting.limit += HP_SPARE_STACK; }
 
 /* The new level, or 0 if it is too deep. */
 uint32_t hp_term_level_down(void)
 {
     char here;
     uintptr_t at = (uintptr_t)&here, start = hp_nesting.start;
-    if (hp_nesting.level >= HP_MAX_LEVELS || (at < start ? start - at : at - start) > HP_MAX_STACK) {
+    if (hp_nesting.level >= HP_MAX_LEVELS || (at < start ? start - at : at - start) > hp_nesting.limit) {
         hp_too_deep = true;
         return 0;
     }

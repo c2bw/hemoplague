@@ -10,13 +10,18 @@ defmodule Hemoplague.TasksTest do
     app = Consumer.create!(tmp_dir)
     assert {_, 0} = Consumer.mix(app, ["hemoplague.new", "MyApp.Fast"])
     assert {_, 0} = Consumer.mix(app, ["hemoplague.new", "Short", "--inline"])
+    # Keywords of Blood.
+    assert {_, 0} = Consumer.mix(app, ["hemoplague.new", "MyApp.Match"])
+    assert {_, 0} = Consumer.mix(app, ["hemoplague.new", "Loop", "--inline"])
     assert File.read!(Path.join(app, "native/fast.blood")) =~ "namespace fast"
 
     # The source of the consumer itself is the whole directory, which now has two namespaces.
     File.rm!(Path.join(app, "lib/consumer.ex"))
 
-    assert {"{42, 42}", _, 0} =
-             Consumer.run(app, "IO.write inspect({MyApp.Fast.add(20, 22), Short.add(20, 22)})")
+    code =
+      "IO.write inspect(for m <- [MyApp.Fast, Short, MyApp.Match, Loop], do: m.add(20, 22) - 40)"
+
+    assert {"[2, 2, 2, 2]", _, 0} = Consumer.run(app, code)
 
     assert {output, 1} = Consumer.mix(app, ["hemoplague.new", "my_app"])
     assert output =~ "must be a name such as MyApp.Native"
@@ -24,10 +29,12 @@ defmodule Hemoplague.TasksTest do
 
   test "a target needs a known name and a compiler", %{tmp_dir: tmp_dir} do
     app = Consumer.create!(tmp_dir)
+    {:ok, this} = Hemoplague.Precompiled.target()
+    other = Enum.find(["aarch64-linux-gnu", "x86_64-linux-gnu"], &(&1 != this))
 
     for {env, message} <- [
           {[{"HEMOPLAGUE_TARGET", "windows"}], "the target must be one of x86_64-linux-gnu"},
-          {[{"HEMOPLAGUE_TARGET", "aarch64-linux-gnu"}, {"CC", nil}], "name a C compiler"}
+          {[{"HEMOPLAGUE_TARGET", other}, {"CC", nil}], "name a C compiler"}
         ] do
       assert {output, 1} = Consumer.mix(app, ["compile"], env)
       assert output =~ message

@@ -37,16 +37,23 @@ defmodule Hemoplague.Builder do
     key = environment(build, toolchain)
 
     # The question takes a second. Its answer holds until the sources or the tools change.
-    with {:ok, data} <- File.read(cache),
-         {^key, library} <- :erlang.binary_to_term(data) do
-      library
-    else
+    case cached(cache) do
+      {^key, library} ->
+        library
+
       _ ->
         # The last build stays in its place, as this one has no generated code.
         library = Toolchain.with_own(work(build), &read_library!(build, toolchain, &1))
         install!(:erlang.term_to_binary({key, library}), cache)
         library
     end
+  end
+
+  # What is in the file, or nil if there is none or it was cut off.
+  defp cached(path) do
+    with {:ok, data} <- File.read(path), do: :erlang.binary_to_term(data), else: (_ -> nil)
+  rescue
+    ArgumentError -> nil
   end
 
   @doc "Like `library!/2`, in the directory `work` and without a cache."
@@ -105,7 +112,7 @@ defmodule Hemoplague.Builder do
   end
 
   defp prune(build, name) do
-    for old <- Path.wildcard(Path.join(Mix.Project.compile_path(), "#{build.module}-*.so")),
+    for old <- Toolchain.wildcard(Mix.Project.compile_path(), "#{build.module}-*.so"),
         Path.basename(old, ".so") != name,
         do: File.rm(old)
   end
@@ -220,6 +227,16 @@ defmodule Hemoplague.Builder do
         ffi: .Some { value: Ffi { symbols: ["hp_*"] } }
     }
     """)
+  end
+
+  # They cannot be the name of a namespace.
+  @keywords ~w(break const continue else ensures enum false fn for if let loop match move mut
+               namespace priv region requires return self struct test true while)
+
+  @doc "The namespace for code without one, from the name of its module."
+  def namespace(module) do
+    name = module |> String.split(".") |> List.last() |> Macro.underscore()
+    if name in @keywords, do: name <> "_native", else: name
   end
 
   @doc "The name that a manifest gives its own package, or nil."
@@ -395,7 +412,7 @@ defmodule Hemoplague.Builder do
   defp blood_error!(build, output, native_at_line) do
     generated = Path.join(Codegen.bindings(), "bindings.blood")
 
-    case Regex.run(~r/ at (\S+\.blood):(\d+):\d+/, output) do
+    case Regex.run(~r/ at ((?:(?! at )[^\n])+?\.blood):(\d+):\d+/, output) do
       [_, ^generated, line] ->
         case native_at_line.(String.to_integer(line)) do
           nil ->
@@ -467,8 +484,8 @@ defmodule Hemoplague.Builder do
   defp support do
     for file <-
           :hemoplague
-          |> Application.app_dir("priv/{blood,include}/**/*.{blood,h}")
-          |> Path.wildcard()
+          |> Application.app_dir("priv")
+          |> Toolchain.wildcard("{blood,include}/**/*.{blood,h}")
           |> Enum.sort(),
         do: md5(File.read!(file))
   end
