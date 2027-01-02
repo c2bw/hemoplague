@@ -46,18 +46,25 @@ defmodule Hemoplague.Toolchain do
 
   @doc "The system to build for, or nil for this one."
   def target do
+    with {:ok, target} when target != nil <- chosen_target() do
+      if cc_configured() || {:ok, target} == Hemoplague.Precompiled.target(),
+        do: {:ok, target},
+        else:
+          {:error,
+           "to build for #{target}, name a C compiler for that system: set the environment " <>
+             "variable CC or `config :hemoplague, cc: ...`"}
+    else
+      {:ok, nil} -> {:ok, musl()}
+      error -> error
+    end
+  end
+
+  @doc "The system that the user names, or nil. Nothing says yet that it can be built for."
+  def chosen_target do
     case Application.get_env(:hemoplague, :target) ||
            presence(System.get_env("HEMOPLAGUE_TARGET")) do
-      nil ->
-        {:ok, musl()}
-
-      target when target in @targets ->
-        if cc_configured() || target == musl(),
-          do: {:ok, target},
-          else:
-            {:error,
-             "to build for #{target}, name a C compiler for that system: set the environment " <>
-               "variable CC or `config :hemoplague, cc: ...`"}
+      target when target in [nil | @targets] ->
+        {:ok, target}
 
       other ->
         {:error, "the target must be one of #{Enum.join(@targets, ", ")}, got: #{inspect(other)}"}
@@ -218,12 +225,33 @@ defmodule Hemoplague.Toolchain do
 
     with_own(kept || Path.join(System.tmp_dir!(), "hemoplague-store-#{key}"), fn store ->
       # Takes the store of the last build. Another one at the same time begins with an empty one.
-      if !(kept && File.rename(kept, store) == :ok), do: File.mkdir!(store)
-      # Blood also refuses directories that others can write to.
-      File.chmod!(store, 0o700)
+      used? = kept != nil and File.rename(kept, store) == :ok
+
+      call = fn ->
+        File.mkdir_p!(store)
+        # Not old any more, see `forget_old/1`.
+        File.touch(store)
+        # Blood also refuses directories that others can write to.
+        File.chmod!(store, 0o700)
+        fun.(Map.put(toolchain, :store, store))
+      end
+
+      # A damaged store would make every build fail from now on.
+      again = fn ->
+        File.rm_rf!(store)
+        call.()
+      end
 
       try do
-        fun.(Map.put(toolchain, :store, store))
+        case call.() do
+          {:error, message} = error when used? -> if store?(message), do: again.(), else: error
+          result -> result
+        end
+      rescue
+        error in CompileError ->
+          if used? and store?(error.description),
+            do: again.(),
+            else: reraise(error, __STACKTRACE__)
       after
         if kept do
           File.touch(store)
@@ -234,7 +262,12 @@ defmodule Hemoplague.Toolchain do
     end)
   end
 
+  # Whether an error of Blood is about its store. If it is not, the second try only takes time.
+  defp store?(message), do: message =~ ~r/\bstore\b/
+
   # Where stores are kept, or nil. Those of older versions have 80 MB instead of 3.
+  defp stores(%{keep_store: false}), do: nil
+
   defp stores(%{blood: %{version: version}}) do
     directory = Path.expand(Path.join(Hemoplague.Precompiled.cache(), "stores"))
 
@@ -261,6 +294,14 @@ defmodule Hemoplague.Toolchain do
         path = Path.join(stores, name),
         old?(path, 30 * 86_400),
         do: File.rm_rf(path)
+  end
+
+  @doc "The files in `directory` that match `pattern`. The directory can have any name, such as `[a]`."
+  def wildcard(directory, pattern) do
+    directory
+    |> String.replace(~r/[\[\]{}*?\\]/, "\\\\\\0")
+    |> Path.join(pattern)
+    |> Path.wildcard()
   end
 
   @doc "A name for the files that only this system process uses in place of `path`."

@@ -71,7 +71,11 @@ There is nothing to do. When the package is compiled, Hemoplague downloads the f
 | Setting | Effect |
 | --- | --- |
 | `HEMOPLAGUE_BUILD=1`, or `config :hemoplague, build: true` | Build with Blood instead of downloading |
+| `HEMOPLAGUE_TARGET=aarch64-linux-gnu`, or `config :hemoplague, target: ...` | Download the file for that system instead of this one |
+| `HTTPS_PROXY=http://proxy:3128` | Download through an HTTP proxy, with `http://user:password@...` if it wants that. `HTTP_PROXY` is for addresses with `http`, and `NO_PROXY` lists names and networks to reach without one |
 | `HEMOPLAGUE_CACHE=/path` | The directory of the cache. Put the files there to install without a network |
+
+Mix does not look at dependencies again that it has compiled. If you build for more than one system, give each a directory of its own, such as `MIX_BUILD_PATH=_build/arm64`, or run `mix deps.compile` after each change of `HEMOPLAGUE_TARGET`. Otherwise a release could contain libraries for the wrong one.
 
 ## When a library is built after all
 

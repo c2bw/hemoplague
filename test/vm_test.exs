@@ -248,4 +248,28 @@ defmodule Hemoplague.VmTest do
     kinds = ~r/"(\w+)"/ |> Regex.scan(kinds, capture: :all_but_first) |> List.flatten()
     for {code, name} <- found, do: assert(Enum.at(kinds, code) == name)
   end
+
+  test "a variant that was too deep does not change later errors" do
+    deep = Enum.reduce(1..100, {:leaf, 1}, fn _, tree -> {:node, [tree]} end)
+    assert Vm.known({:leaf, 1}, ["a"])
+    refute Vm.known(deep, ["a"])
+
+    assert_raise ArgumentError, ~r/argument 2 of .* at \[0\] must be a string/, fn ->
+      Vm.known(deep, [:x])
+    end
+  end
+
+  test "a job can send a value with levels from a deep recursion" do
+    tree = {:node, [{:leaf, 1}]}
+    assert Job.await(Vm.send_from(self(), tree, 10_000)) == 5001
+    assert_received ^tree
+  end
+
+  test "a message with too many levels says so" do
+    assert Vm.send_tree(self(), 64)
+    assert_received {:node, _}
+
+    error = assert_raise Hemoplague.TrapError, fn -> Vm.send_tree(self(), 65) end
+    assert Exception.message(error) =~ "has_nan_or_too_many_levels"
+  end
 end

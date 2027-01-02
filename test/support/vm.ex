@@ -10,7 +10,7 @@ defmodule Hemoplague.Test.Vm do
     source: "test/native/vm.blood",
     discover: true,
     structs: %{"vm.NotFound" => Hemoplague.Test.NotFound},
-    untagged: ["vm.Scalar"]
+    untagged: ["vm.Scalar", "vm.Guess"]
 
   native :find!, function: "find", raise: true
   native :check!, function: "check", raise: true
@@ -20,6 +20,7 @@ defmodule Hemoplague.Test.Vm do
   native :cell_term_in_thread, function: "cell_term", schedule: :thread
   native :count_in_thread, function: "count", schedule: :thread
   native :ratio_in_thread, function: "ratio", schedule: :thread
+  native :send_from, schedule: :thread
   native :wait, schedule: :thread
   native :hold, schedule: :thread
   # Discovery binds what no `native` names.

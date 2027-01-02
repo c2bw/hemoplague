@@ -86,4 +86,11 @@ defmodule Hemoplague.ReadableTest do
     :erlang.garbage_collect()
     assert Readable.size(Readable.index(2)) == 2
   end
+
+  test "`move` for another parameter does not matter" do
+    index = Readable.index(3)
+    assert Readable.at_named(index, "ab", 2) == 4
+    assert_raise TrapError, fn -> Readable.at_named(index, "ab", 3) end
+    assert Readable.size(index) == 3
+  end
 end

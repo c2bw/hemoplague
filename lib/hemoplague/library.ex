@@ -312,7 +312,7 @@ defmodule Hemoplague.Library do
       sig =~ ~r/\bstruct / and item["text"] =~ ~r/^  priv /m ->
         if String.starts_with?(name, "std."),
           do: %{kind: :unsupported, reason: "`#{name}`, whose fields are private"},
-          else: %{kind: :resource, steady?: steady?(name, state, [])}
+          else: %{kind: :resource, steady?: steady?([name], state, [])}
 
       sig =~ ~r/\bstruct / ->
         fields = for member <- members, do: field(member["name"], Signature.type!(member["ty"]))
@@ -363,7 +363,9 @@ defmodule Hemoplague.Library do
 
   # Whether nobody can change a value of this type while only reading it. Everything that is not known
   # to be so counts as changeable, above all `std.sync`, closures and type parameters.
-  defp steady?(name, state, seen) do
+  defp steady?([], _, _), do: true
+
+  defp steady?([name | rest], state, seen) do
     item = state.items[name]
 
     texts =
@@ -381,17 +383,20 @@ defmodule Hemoplague.Library do
           Regex.run(~r/\btype .*?= (.*?)(?: where .*)?\z/s, item["sig"], capture: :all_but_first)
       end
 
-    texts != nil and
-      Enum.all?(Enum.reject(texts, &is_nil/1), fn text ->
-        # Names, but not those of the fields of an enum.
-        not (text =~ "->") and
-          ~r/\b[A-Za-z_][\w.]*\b(?!\s*:)/
-          |> Regex.scan(text)
-          |> Enum.all?(fn [inner] ->
-            known(inner, parent(name), state) != nil or
-              steady?(resolve(inner, parent(name), state), state, [name | seen])
-          end)
-      end)
+    texts = texts && Enum.reject(texts, &is_nil/1)
+
+    if texts == nil or Enum.any?(texts, &(&1 =~ "->")) do
+      false
+    else
+      # Names, but not those of the fields of an enum.
+      inside =
+        for text <- texts,
+            [inner] <- Regex.scan(~r/\b[A-Za-z_][\w.]*\b(?!\s*:)/, text),
+            known(inner, parent(name), state) == nil,
+            do: resolve(inner, parent(name), state)
+
+      steady?(inside ++ rest, state, [name | seen])
+    end
   end
 
   # Blood shows `r#` before keywords only inside of enums.
@@ -546,7 +551,7 @@ defmodule Hemoplague.Library do
         cond do
           types[name].kind == :unsupported -> types[name].reason
           name in seen -> nil
-          reason = no_recursion(type, types) -> reason
+          Type.recursive?(type, types) -> no_recursive(type, types, seen, check)
           reason = inside.(name) -> reason
           bare_resource?(types[name], types) -> "a resource in `#{name}`, which is :untagged"
           true -> nil
@@ -571,6 +576,23 @@ defmodule Hemoplague.Library do
       _ ->
         nil
     end
+  end
+
+  # Looks at each type inside only once: there can be very many ways from one to another. Where they
+  # are does not matter, as that only counts for resources, which are refused here.
+  defp no_recursive(type, types, seen, check) do
+    inside =
+      for {kind, name} = t <- Type.closure([type], types), kind in [:struct, :enum], do: {t, name}
+
+    seen = Enum.map(inside, &elem(&1, 1)) ++ seen
+
+    Enum.find_value(inside, fn {inner, name} ->
+      if types[name].kind == :unsupported,
+        do: types[name].reason,
+        else:
+          no_recursion(inner, types) ||
+            Enum.find_value(Type.children(inner, types), &check.(&1, types, seen))
+    end)
   end
 
   defp no_recursion({kind, name} = type, types) do

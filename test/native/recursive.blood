@@ -53,3 +53,22 @@ fn term(words: [str], mut at: u64) -> Expr fails { ParseError } {
 }
 pub struct Wide { f1: Option<str>, f2: Option<str>, f3: Option<str>, f4: Option<str>, f5: Option<str>, f6: Option<str>, f7: Option<str>, f8: Option<str>, f9: Option<str>, f10: Option<str>, f11: Option<str>, f12: Option<str>, f13: Option<str>, f14: Option<str>, f15: Option<str>, f16: Option<str>, f17: Option<str>, f18: Option<str>, f19: Option<str>, f20: Option<str>, f21: Option<str>, f22: Option<str>, f23: Option<str>, f24: Option<str>, f25: Option<str>, f26: Option<str>, f27: Option<str>, f28: Option<str>, f29: Option<str>, f30: Option<str>, f31: Option<str>, f32: Option<str>, f33: Option<str>, f34: Option<str>, f35: Option<str>, f36: Option<str>, f37: Option<str>, f38: Option<str>, f39: Option<str>, f40: Option<str>, next: Option<Wide> }
 pub fn wide(move x: Wide) -> Wide { x }
+
+/// Twelve types that contain each other, in very many ways.
+pub enum W1 { End, V2(Vec<W2>), V3(Vec<W3>), V4(Vec<W4>) }
+pub enum W2 { End, V3(Vec<W3>), V4(Vec<W4>), V5(Vec<W5>) }
+pub enum W3 { End, V4(Vec<W4>), V5(Vec<W5>), V6(Vec<W6>) }
+pub enum W4 { End, V5(Vec<W5>), V6(Vec<W6>), V7(Vec<W7>) }
+pub enum W5 { End, V6(Vec<W6>), V7(Vec<W7>), V8(Vec<W8>) }
+pub enum W6 { End, V7(Vec<W7>), V8(Vec<W8>), V9(Vec<W9>) }
+pub enum W7 { End, V8(Vec<W8>), V9(Vec<W9>), V10(Vec<W10>) }
+pub enum W8 { End, V9(Vec<W9>), V10(Vec<W10>), V11(Vec<W11>) }
+pub enum W9 { End, V10(Vec<W10>), V11(Vec<W11>), V12(Vec<W12>) }
+pub enum W10 { End, V11(Vec<W11>), V12(Vec<W12>), V1(Vec<W1>) }
+pub enum W11 { End, V12(Vec<W12>), V1(Vec<W1>), V2(Vec<W2>) }
+pub enum W12 { End, V1(Vec<W1>), V2(Vec<W2>), V3(Vec<W3>) }
+pub fn web(move x: W1) -> W1 { x }
+/// A resource of them, which can be read after a trap.
+pub struct Kept { priv x: W1 }
+pub fn keep(move x: W1) -> Kept { Kept { x: x } }
+pub fn kept(x: Kept, trap: bool) -> bool { assert !trap; match x.x { .End => true, _ => false } }

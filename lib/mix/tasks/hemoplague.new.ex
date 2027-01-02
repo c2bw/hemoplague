@@ -27,7 +27,7 @@ defmodule Mix.Tasks.Hemoplague.New do
     end
 
     path = Macro.underscore(module)
-    name = Path.basename(path)
+    name = Hemoplague.Builder.namespace(module)
     source = "native/#{name}.blood"
 
     function = """

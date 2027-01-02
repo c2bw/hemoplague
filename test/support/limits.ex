@@ -7,6 +7,7 @@ defmodule Hemoplague.Test.Limits do
   native :spin_freely, function: "spin", schedule: :dirty_cpu
   native :deep, max_steps: 5_000
   native :cut, max_steps: 100_000
+  native :beside, max_steps: 100_000
   native :checked, max_steps: 100_000
   native :checked!, function: "checked", max_steps: 100_000, raise: true
   native :nothing, max_steps: 100_000

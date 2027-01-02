@@ -64,3 +64,17 @@ pub fn reverse(move items: Vec<Item>) -> Vec<Item> {
 pub struct Versions { v1: Item, v0: u64, v2: Item }
 pub fn versions(n: u64) -> Versions { Versions { v1: Item { n: n }, v0: n + 1, v2: Item { n: n + 2 } } }
 pub fn sum_versions(x: Versions) -> u64 { x.v1.n + x.v0 * 10 + x.v2.n * 100 }
+/// A type that contains itself, beside a resource.
+pub enum Tree { Leaf(u64), Node(Vec<Tree>) }
+pub struct Held { tree: Tree, item: Item }
+pub fn weigh(held: Held) -> u64 { held.item.n + weight(held.tree) }
+fn weight(tree: Tree) -> u64 {
+    match tree {
+        .Leaf(n) => n,
+        .Node(trees) => { let sum: u64 = 0; for t in trees { sum += weight(t) }; sum }
+    }
+}
+/// So large that the stack is the limit, and not the number of levels.
+pub struct Large { f1: Option<str>, f2: Option<str>, f3: Option<str>, f4: Option<str>, f5: Option<str>, f6: Option<str>, f7: Option<str>, f8: Option<str>, f9: Option<str>, f10: Option<str>, f11: Option<str>, f12: Option<str>, f13: Option<str>, f14: Option<str>, f15: Option<str>, f16: Option<str>, f17: Option<str>, f18: Option<str>, f19: Option<str>, f20: Option<str>, f21: Option<str>, f22: Option<str>, f23: Option<str>, f24: Option<str>, f25: Option<str>, f26: Option<str>, f27: Option<str>, f28: Option<str>, f29: Option<str>, f30: Option<str>, f31: Option<str>, f32: Option<str>, f33: Option<str>, f34: Option<str>, f35: Option<str>, f36: Option<str>, next: Option<Large> }
+pub struct HeldLarge { item: Item, large: Large }
+pub fn large(held: HeldLarge) -> u64 { held.item.n }

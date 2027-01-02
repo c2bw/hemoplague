@@ -73,14 +73,45 @@ defmodule Hemoplague.Type do
 
   def recursive?(_, _), do: false
 
-  @doc "These types and all that are inside of them, each once."
-  def closure(found, types), do: closure(found, types, [])
-  defp closure([], _, seen), do: Enum.reverse(seen)
+  @doc "`types` without this one and those that contain each other with it, which a description leaves out."
+  def outside({_, name}, types) do
+    inside = reach([name], &names([&1], types), %{})
 
-  defp closure([type | rest], types, seen) do
+    containing =
+      for {outer, names} <- inside, inner <- names, reduce: %{} do
+        found -> Map.update(found, inner, [outer], &[outer | &1])
+      end
+
+    Map.drop(types, Map.keys(reach([name], &Map.get(containing, &1, []), %{})))
+  end
+
+  # All names that can be reached from others, each with its next ones.
+  defp reach([], _, seen), do: seen
+  defp reach([name | rest], next, seen) when is_map_key(seen, name), do: reach(rest, next, seen)
+
+  defp reach([name | rest], next, seen) do
+    names = next.(name)
+    reach(names ++ rest, next, Map.put(seen, name, names))
+  end
+
+  # The structs and enums directly in those of these names, also in a list and so on.
+  defp names(outer, types) do
+    for(name <- outer, type <- inner(types[name]), do: type) |> Enum.flat_map(&named(&1, types))
+  end
+
+  defp named({kind, name}, types) when kind in [:struct, :enum],
+    do: if(is_map_key(types, name), do: [name], else: [])
+
+  defp named(type, types), do: type |> children(types) |> Enum.flat_map(&named(&1, types))
+
+  @doc "These types and all that are inside of them, each once."
+  def closure(found, types), do: closure(found, types, [], MapSet.new())
+  defp closure([], _, found, _), do: Enum.reverse(found)
+
+  defp closure([type | rest], types, found, seen) do
     if type in seen,
-      do: closure(rest, types, seen),
-      else: closure(children(type, types) ++ rest, types, [type | seen])
+      do: closure(rest, types, found, seen),
+      else: closure(children(type, types) ++ rest, types, [type | found], MapSet.put(seen, type))
   end
 
   @doc "The types in a definition."
@@ -190,7 +221,13 @@ defmodule Hemoplague.Type do
   def describe({:enum, name}, types) when not is_map_key(types, name), do: "a #{name}"
 
   def describe({:enum, name}, types) do
-    inside = Map.delete(types, name)
+    # Structs are not described further.
+    outside = outside({:enum, name}, types)
+
+    inside =
+      Map.filter(types, fn {other, %{kind: kind}} ->
+        kind != :enum or is_map_key(outside, other)
+      end)
 
     variants =
       Enum.map_join(types[name].variants, ", ", fn
@@ -250,7 +287,7 @@ defmodule Hemoplague.Type do
     do: quote(do: term())
 
   def spec({:struct, name}, all) do
-    types = Map.delete(all, name)
+    types = outside({:struct, name}, all)
 
     case all[name] do
       %{fields: [], atom: atom} ->
@@ -265,7 +302,7 @@ defmodule Hemoplague.Type do
   end
 
   def spec({:enum, name}, all) do
-    types = Map.delete(all, name)
+    types = outside({:enum, name}, all)
 
     all[name].variants
     |> Enum.map(fn

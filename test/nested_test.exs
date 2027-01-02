@@ -130,4 +130,37 @@ defmodule Hemoplague.NestedTest do
     for _ <- 1..2, do: assert(Nested.sum_versions(versions) == 1 + 20 + 300)
     assert {Nested.number(versions.v1), Nested.number(versions.v2)} == {1, 3}
   end
+
+  test "a type that contains itself beside a resource" do
+    nest = fn levels -> Enum.reduce(2..levels//1, {:leaf, 2}, fn _, t -> {:node, [t]} end) end
+    held = %{tree: nest.(64), item: Nested.item(1)}
+    # A new thread has not counted levels before.
+    assert Hemoplague.Job.await(Nested.weigh_in_thread(held)) == 3
+    for _ <- 1..2, do: assert(Nested.weigh(held) == 3)
+
+    assert_raise ArgumentError, ~r/argument 1 of .* has too many levels/, fn ->
+      Nested.weigh(%{held | tree: nest.(65)})
+    end
+
+    assert Nested.weigh(held) == 3
+  end
+
+  test "a call refused for its levels leaves the resource alone, at every depth" do
+    empty = Map.new(1..36, &{:"f#{&1}", nil}) |> Map.put(:next, nil)
+    item = Nested.item(7)
+
+    for call <- [&Nested.large/1, &Nested.large_dirty/1] do
+      for levels <- 1..66 do
+        large = Enum.reduce(2..levels//1, empty, fn _, inner -> %{empty | next: inner} end)
+
+        try do
+          assert call.(%{item: item, large: large}) == 7
+        rescue
+          error in ArgumentError -> assert error.message =~ "too many levels"
+        end
+
+        assert {levels, Nested.number(item)} == {levels, 7}
+      end
+    end
+  end
 end

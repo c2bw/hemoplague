@@ -25,7 +25,7 @@ defmodule Hemoplague.Precompiled do
     with true <- url != nil and not build_here?(),
          %{} = entry <- entry(build.module),
          true <- entry["source"] == source_digest(build) do
-      with {:ok, target} <- target(),
+      with {:ok, target} <- wanted(),
            {:ok, name, digest} <- pinned(entry, target),
            {:ok, data} <- read(url, name, digest),
            {:ok, artifact} <- open(data) do
@@ -90,6 +90,11 @@ defmodule Hemoplague.Precompiled do
       if native.max_steps, do: Tuple.insert_at(found, 5, native.max_steps), else: found
     end)
     |> Enum.sort()
+  end
+
+  @doc "The kind of system that a library is wanted for, which is this one unless the user names another."
+  def wanted do
+    with {:ok, nil} <- Toolchain.chosen_target(), do: target()
   end
 
   @doc "The kind of system: libraries for one do not run on another."
@@ -161,8 +166,10 @@ defmodule Hemoplague.Precompiled do
   # ---- Getting the file ----
 
   def cache do
-    System.get_env("HEMOPLAGUE_CACHE") ||
-      to_string(:filename.basedir(:user_cache, ~c"hemoplague"))
+    case System.get_env("HEMOPLAGUE_CACHE", "") do
+      "" -> to_string(:filename.basedir(:user_cache, ~c"hemoplague"))
+      path -> path
+    end
   end
 
   defp read(url, name, digest) do
@@ -197,14 +204,211 @@ defmodule Hemoplague.Precompiled do
          do: File.rename(temporary, path)
   end
 
-  defp download(url) do
+  def download(url) do
     for app <- [:inets, :ssl, :public_key] do
       Mix.ensure_application!(app)
       {:ok, _} = Application.ensure_all_started(app)
     end
 
-    with {:ok, ssl} <- ssl(url), do: request(url, ssl)
+    fetch(url, 5)
   end
+
+  # Follows redirects itself, as each address can need a proxy or not.
+  defp fetch(url, redirects) do
+    # What follows can be a secret of the server that redirected.
+    shown = url |> String.split("?") |> hd()
+
+    with {:ok, ssl} <- ssl(url),
+         {:ok, proxy} <- proxy(url),
+         :ok <- tunnel(url, shown, proxy) do
+      case request(url, ssl, proxy) do
+        {:ok, {{_, 200, _}, _, body}} ->
+          {:ok, body}
+
+        {:ok, {{_, status, _}, headers, _}} when status in [301, 302, 303, 307, 308] ->
+          redirect(url, shown, List.keyfind(headers, ~c"location", 0), redirects)
+
+        {:ok, {{_, status, _}, _, _}} ->
+          {:error, "#{shown} answered with status #{status}"}
+
+        {:error, reason} ->
+          {:error, "#{shown} could not be downloaded#{through(proxy)}: #{reason(reason)}"}
+      end
+    end
+  end
+
+  defp redirect(_, shown, _, 0), do: {:error, "#{shown} redirects too often"}
+
+  defp redirect(url, shown, {_, location}, redirects) do
+    target = url |> URI.merge(to_string(location)) |> to_string()
+
+    if target =~ ~r"\Ahttps?://",
+      do: fetch(target, redirects - 1),
+      else: {:error, "#{shown} redirects to an address that is not one of http or https"}
+  end
+
+  defp redirect(_, shown, nil, _), do: {:error, "#{shown} redirects to nowhere"}
+
+  defp through(nil), do: ""
+  defp through(%{name: name}), do: " through the proxy #{name}"
+
+  # The options of a connection, with all certificates of the system, would hide the reason.
+  defp reason({:failed_connect, details}) do
+    details =
+      Enum.map(details, fn
+        {kind, options, reason} when is_list(options) -> {kind, reason}
+        other -> other
+      end)
+
+    inspect({:failed_connect, details})
+  end
+
+  defp reason(reason), do: inspect(reason)
+
+  @doc """
+  The proxy for an address, from the variables that other tools read, or nil.
+
+  `env` gives the value of an environment variable.
+  """
+  def proxy(url, env \\ &System.get_env/1) do
+    uri = URI.parse(url)
+    variable = "#{uri.scheme}_proxy"
+    value = setting(variable, env)
+
+    if value == nil or direct?(uri, setting("no_proxy", env) || "") do
+      {:ok, nil}
+    else
+      with false <- value =~ ~r"\A(?!http:)[a-z][a-z0-9+.-]*://"i,
+           # A password may have any character, so the last @ counts.
+           [_, userinfo, host | port] <-
+             Regex.run(
+               ~r"\A(?:http://)?(?:(.*)@)?(\[[0-9a-f:.]+\]|[^\s:/@?#\[\]]+)(?::(\d{1,5}))?/?\z"is,
+               value
+             ),
+           port = port |> List.first("80") |> String.to_integer(),
+           true <- port in 1..65_535 do
+        {:ok,
+         %{
+           name: "#{host}:#{port}",
+           address: {host |> String.trim_leading("[") |> String.trim_trailing("]"), port},
+           auth: if(userinfo != "", do: auth(userinfo))
+         }}
+      else
+        # Not the value, which can have a password.
+        _ ->
+          {:error,
+           "the environment variable #{String.upcase(variable)} is not the address of an HTTP " <>
+             "proxy, such as http://proxy.example.com:3128. Other kinds, such as SOCKS, are not " <>
+             "supported. To download without it, name #{uri.host} in NO_PROXY"}
+      end
+    end
+  end
+
+  defp setting(name, env) do
+    Enum.find_value([name, String.upcase(name)], fn name ->
+      value = String.trim(env.(name) || "")
+      if value != "", do: value
+    end)
+  end
+
+  defp direct?(%{host: host, port: port}, no_proxy) do
+    host = plain(host)
+
+    no_proxy
+    |> String.split(~r/[\s,]+/, trim: true)
+    |> Enum.any?(fn entry ->
+      # An address of IPv6 has a port only after brackets.
+      case Regex.run(~r/\A(\[.+\]|[^:]+):(\d+)\z/, entry) do
+        [_, name, number] -> number == to_string(port) and covers?(plain(name), host)
+        nil -> covers?(plain(entry), host)
+      end
+    end)
+  end
+
+  defp plain(host), do: host |> String.downcase() |> String.replace(~r/[\[\]]|\.\z/, "")
+
+  defp covers?("*", _), do: true
+
+  # A name also stands for those below it, and an address can have the length of a prefix.
+  defp covers?(entry, host) do
+    [name | bits] = String.split(entry, "/", parts: 2)
+
+    case {address(name), address(host)} do
+      {nil, nil} ->
+        name = String.replace(name, ~r/\A\*?\./, "")
+        host == name or String.ends_with?(host, "." <> name)
+
+      {{net, length}, {address, length}} ->
+        case bits |> List.first("#{length}") |> Integer.parse() do
+          {size, ""} when size in 0..length//1 ->
+            Bitwise.bsr(net, length - size) == Bitwise.bsr(address, length - size)
+
+          _ ->
+            false
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  # An address as a number and its length in bits, or nil for a name.
+  defp address(text) do
+    case text |> String.to_charlist() |> :inet.parse_strict_address() do
+      {:ok, parts} when tuple_size(parts) == 4 ->
+        {parts |> Tuple.to_list() |> Integer.undigits(256), 32}
+
+      {:ok, parts} ->
+        {parts |> Tuple.to_list() |> Integer.undigits(65_536), 128}
+
+      {:error, _} ->
+        nil
+    end
+  end
+
+  # As bytes, which need not be UTF-8.
+  defp auth(userinfo) do
+    [user | password] = String.split(userinfo, ":", parts: 2)
+    {URI.decode(user), URI.decode(Enum.join(password))}
+  end
+
+  # Asks the proxy for a connection and closes it. `:httpc` waits for its whole timeout if a proxy
+  # hangs up instead of answering, and does not say what it answered.
+  defp tunnel("https://" <> _ = url, shown, %{address: {host, port}} = proxy) do
+    %{host: to, port: to_port} = URI.parse(url)
+    to = if to =~ ":", do: "[#{to}]:#{to_port}", else: "#{to}:#{to_port}"
+
+    authorization =
+      with {user, password} <- proxy.auth,
+           do: "Proxy-Authorization: Basic #{Base.encode64("#{user}:#{password}")}\r\n"
+
+    options = [:binary, family(host), active: false, packet: :http_bin]
+
+    answer =
+      with {:ok, socket} <- :gen_tcp.connect(String.to_charlist(host), port, options, 15_000) do
+        text = "CONNECT #{to} HTTP/1.1\r\nHost: #{to}\r\n#{authorization}\r\n"
+        answer = with :ok <- :gen_tcp.send(socket, text), do: :gen_tcp.recv(socket, 0, 30_000)
+        :gen_tcp.close(socket)
+        answer
+      end
+
+    problem =
+      case answer do
+        {:ok, {:http_response, _, status, _}} when status in 200..299 -> nil
+        {:ok, {:http_response, _, 407, _}} -> "it wants a user name and a password"
+        {:ok, {:http_response, _, status, _}} -> "it answered with status #{status}"
+        {:ok, _} -> "it did not answer as an HTTP proxy does"
+        {:error, reason} -> inspect(reason)
+      end
+
+    if problem,
+      do: {:error, "#{shown} could not be downloaded#{through(proxy)}: #{problem}"},
+      else: :ok
+  end
+
+  defp tunnel(_, _, _), do: :ok
+
+  defp family(host), do: if(host =~ ":", do: :inet6, else: :inet)
 
   @doc "The options for an encrypted connection, which needs the certificates of the system."
   def ssl("http://" <> _), do: {:ok, []}
@@ -227,14 +431,38 @@ defmodule Hemoplague.Precompiled do
          "Install them, on Linux usually with the package ca-certificates"}
   end
 
-  defp request(url, ssl) do
-    options = ssl ++ [timeout: 120_000, connect_timeout: 15_000]
+  defp request(url, ssl, proxy) do
+    options = ssl ++ [timeout: 120_000, connect_timeout: 15_000, autoredirect: false]
 
-    case :httpc.request(:get, {String.to_charlist(url), []}, options, body_format: :binary) do
-      {:ok, {{_, 200, _}, _, body}} -> {:ok, body}
-      {:ok, {{_, status, _}, _, _}} -> {:error, "#{url} answered with status #{status}"}
-      {:error, reason} -> {:error, "#{url} could not be downloaded: #{inspect(reason)}"}
-    end
+    options =
+      case proxy do
+        %{auth: {user, password}} ->
+          bytes = &:binary.bin_to_list/1
+          [{:proxy_auth, {bytes.(user), bytes.(password)}} | options]
+
+        _ ->
+          options
+      end
+
+    request = {String.to_charlist(url), []}
+    :httpc.request(:get, request, options, [body_format: :binary], profile(url, proxy))
+  end
+
+  # Settings for a proxy belong to a profile of `:httpc`. That of others stays as it is. Each kind of
+  # address has its own, as modules that compile at the same time can need both.
+  defp profile(_, nil), do: :default
+
+  defp profile(url, %{address: {host, port}}) do
+    {profile, option} =
+      if url =~ ~r/\Ahttps:/,
+        do: {:hemoplague_https, :https_proxy},
+        else: {:hemoplague_http, :proxy}
+
+    # Another module may have started it.
+    _ = :inets.start(:httpc, profile: profile)
+    settings = [{option, {{String.to_charlist(host), port}, []}}, ipfamily: family(host)]
+    :ok = :httpc.set_options(settings, profile)
+    profile
   end
 
   # ---- For authors ----
@@ -247,8 +475,7 @@ defmodule Hemoplague.Precompiled do
 
         files =
           directory
-          |> Path.join("#{inspect(build.module)}-*-#{binary_part(source, 0, 16)}.nif")
-          |> Path.wildcard()
+          |> Toolchain.wildcard("#{inspect(build.module)}-*-#{binary_part(source, 0, 16)}.nif")
           |> Enum.sort()
           |> Enum.map_join(",\n", &~s(      "#{Path.basename(&1)}": "#{sha256(File.read!(&1))}"))
 
@@ -272,7 +499,7 @@ defmodule Hemoplague.Precompiled do
 
   @doc "Builds by module, of all modules of the project that have the option `:precompiled`."
   def modules do
-    for beam <- Path.wildcard(Path.join(Mix.Project.compile_path(), "*.beam")),
+    for beam <- Toolchain.wildcard(Mix.Project.compile_path(), "*.beam"),
         module = beam |> Path.basename(".beam") |> String.to_atom(),
         Code.ensure_loaded?(module) and function_exported?(module, :__hemoplague__, 0),
         %{precompiled: url} = info when url != nil <- [module.__hemoplague__()],

@@ -39,3 +39,5 @@ pub fn copy_to(mut to: Index, from: Index, at: u64) -> u64 {
 
 pub fn counted() -> Counted { Counted { counter: Counter { hits: std.sync.Atomic.new<u64>(0) }, sizes: [0] } }
 pub fn hits(counted: Counted, at: u64) -> u64 { counted.sizes[at] + counted.counter.hits.load(std.sync.Ordering.SeqCst) }
+/// `move` is for the text alone.
+pub fn at_named(index: Index, move name: str, at: u64) -> u64 { index.entries[at].sizes[0] + name.len() }

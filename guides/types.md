@@ -166,8 +166,8 @@ iex> MyApp.Calc.eval({:sum, [{:number, 5}, {:negative, {:number, 2}}]})
 3
 ```
 
-- A value has at most 64 levels of such types, as an argument and as a result. Deeper ones raise `ArgumentError`. Types with dozens of fields get fewer, so that they never exhaust the [stack](safety.md#what-crashes-the-vm).
-- The typespec has `term()` for the inner levels.
+- A value has at most 64 levels of such types, as an argument and as a result. Deeper ones raise `ArgumentError`. Types with dozens of fields get fewer, so that they never exhaust the [stack](safety.md#what-is-not-recovered).
+- The typespec has `term()` for the inner levels, and for other types that contain the first one again.
 - Such a type cannot contain a resource. With the option `:untagged`, it can contain itself in only one variant for lists, one for maps and one for tuples.
 
 ## Raising errors
@@ -396,7 +396,7 @@ iex> {byte_size(line), :binary.referenced_byte_size(line)}
 
 A part keeps the whole binary in memory for as long as you hold it. If you keep a small part of a large binary for long, copy it with `:binary.copy/1`. Parts of up to 64 bytes are always copied, as that takes no more memory than a reference.
 
-Parts of a `str` argument or of the binaries in a `[[u8]]`, and those in a message, are copied.
+Parts of the binaries in a `[[u8]]`, and those in a message, are copied. So are parts of a `move text: str`, which is a copy itself.
 
 ## Floats
 
