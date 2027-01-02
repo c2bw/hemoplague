@@ -704,7 +704,15 @@ defmodule Hemoplague.Codegen do
             "if term == #{tag} { return #{path} }\n"
 
           {:bare, type} ->
-            "try { return #{path}(#{decode(type, "term", nil, plan)}) } catch { BadTerm {} => { Nif.right() } }\n"
+            decoded = decode(type, "term", nil, plan)
+
+            # A variant before this one may have been too deep, which no longer matters.
+            fits =
+              if index > 0 and deep?(Enum.take(plan.types[name].variants, index), plan),
+                do: "let x = #{decoded}; Nif.fits(); return #{path}(x)",
+                else: "return #{path}(#{decoded})"
+
+            "try { #{fits} } catch { BadTerm {} => { Nif.right() } }\n"
 
           {:positional, types} ->
             size = length(types) + 1
@@ -734,6 +742,14 @@ defmodule Hemoplague.Codegen do
       end
 
     IO.iodata_to_binary([variants, "fail BadTerm {}"])
+  end
+
+  # Whether reading one of these variants counts levels.
+  defp deep?(variants, plan) do
+    %{kind: :enum, variants: variants}
+    |> Type.inner()
+    |> Type.closure(plan.types)
+    |> Enum.any?(&Type.recursive?(&1, plan.types))
   end
 
   defp decode_fields(fields, from, step, plan) do
@@ -1497,9 +1513,10 @@ defmodule Hemoplague.Codegen do
       "static ERL_NIF_TERM run_f#{index}(ErlNifEnv *env, const ERL_NIF_TERM argv[], enum hp_outcome *outcome)\n{\n",
       "    (void)argv; (void)outcome;\n",
       decode,
+      # Reading a term for its resources counts levels, too.
+      nest,
       lock,
       borrow,
-      nest,
       call,
       unborrow,
       "    int32_t trap = hemoplague_last_trap_code();\n",

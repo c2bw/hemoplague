@@ -64,3 +64,13 @@ pub fn reverse(move items: Vec<Item>) -> Vec<Item> {
 pub struct Versions { v1: Item, v0: u64, v2: Item }
 pub fn versions(n: u64) -> Versions { Versions { v1: Item { n: n }, v0: n + 1, v2: Item { n: n + 2 } } }
 pub fn sum_versions(x: Versions) -> u64 { x.v1.n + x.v0 * 10 + x.v2.n * 100 }
+/// A type that contains itself, beside a resource.
+pub enum Tree { Leaf(u64), Node(Vec<Tree>) }
+pub struct Held { tree: Tree, item: Item }
+pub fn weigh(held: Held) -> u64 { held.item.n + weight(held.tree) }
+fn weight(tree: Tree) -> u64 {
+    match tree {
+        .Leaf(n) => n,
+        .Node(trees) => { let sum: u64 = 0; for t in trees { sum += weight(t) }; sum }
+    }
+}

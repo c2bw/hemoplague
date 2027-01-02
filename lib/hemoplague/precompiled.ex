@@ -25,7 +25,7 @@ defmodule Hemoplague.Precompiled do
     with true <- url != nil and not build_here?(),
          %{} = entry <- entry(build.module),
          true <- entry["source"] == source_digest(build) do
-      with {:ok, target} <- target(),
+      with {:ok, target} <- wanted(),
            {:ok, name, digest} <- pinned(entry, target),
            {:ok, data} <- read(url, name, digest),
            {:ok, artifact} <- open(data) do
@@ -90,6 +90,11 @@ defmodule Hemoplague.Precompiled do
       if native.max_steps, do: Tuple.insert_at(found, 5, native.max_steps), else: found
     end)
     |> Enum.sort()
+  end
+
+  @doc "The kind of system that a library is wanted for, which is this one unless the user names another."
+  def wanted do
+    with {:ok, nil} <- Toolchain.chosen_target(), do: target()
   end
 
   @doc "The kind of system: libraries for one do not run on another."
@@ -197,13 +202,66 @@ defmodule Hemoplague.Precompiled do
          do: File.rename(temporary, path)
   end
 
-  defp download(url) do
+  def download(url) do
     for app <- [:inets, :ssl, :public_key] do
       Mix.ensure_application!(app)
       {:ok, _} = Application.ensure_all_started(app)
     end
 
-    with {:ok, ssl} <- ssl(url), do: request(url, ssl)
+    with {:ok, ssl} <- ssl(url),
+         {:ok, proxy} <- proxy(url),
+         do: request(url, ssl, proxy)
+  end
+
+  @doc """
+  The proxy for an address, from the variables that other tools read, or nil.
+
+  `env` gives the value of an environment variable.
+  """
+  def proxy(url, env \\ &System.get_env/1) do
+    %{scheme: scheme, host: host} = URI.parse(url)
+    variable = "#{scheme}_proxy"
+
+    with value when value != nil <- setting(variable, env),
+         false <- direct?(host, setting("no_proxy", env) || "") do
+      case URI.parse(if value =~ "://", do: value, else: "http://" <> value) do
+        %{host: proxy, port: port} = uri when proxy not in [nil, ""] and port != nil ->
+          {:ok, %{address: {String.to_charlist(proxy), port}, auth: auth(uri.userinfo)}}
+
+        # Not the value, which can have a password.
+        _ ->
+          {:error,
+           "the environment variable #{String.upcase(variable)} is not the address of a proxy, " <>
+             "such as http://proxy.example.com:3128"}
+      end
+    else
+      _ -> {:ok, nil}
+    end
+  end
+
+  defp setting(name, env) do
+    Enum.find_value([name, String.upcase(name)], fn name ->
+      value = String.trim(env.(name) || "")
+      if value != "", do: value
+    end)
+  end
+
+  # A name in NO_PROXY also stands for those below it.
+  defp direct?(host, no_proxy) do
+    no_proxy
+    |> String.split([",", " "], trim: true)
+    |> Enum.any?(fn entry ->
+      name = entry |> String.replace(~r/:\d+\z/, "") |> String.replace(~r/\A\*?\./, "")
+      name == "*" or host == name or String.ends_with?(host, "." <> name)
+    end)
+  end
+
+  defp auth(nil), do: nil
+
+  defp auth(userinfo) do
+    [user | password] = String.split(userinfo, ":", parts: 2)
+    decode = &(&1 |> URI.decode() |> String.to_charlist())
+    {decode.(user), decode.(Enum.join(password))}
   end
 
   @doc "The options for an encrypted connection, which needs the certificates of the system."
@@ -227,14 +285,26 @@ defmodule Hemoplague.Precompiled do
          "Install them, on Linux usually with the package ca-certificates"}
   end
 
-  defp request(url, ssl) do
+  defp request(url, ssl, proxy) do
     options = ssl ++ [timeout: 120_000, connect_timeout: 15_000]
+    options = if proxy[:auth], do: [{:proxy_auth, proxy.auth} | options], else: options
+    request = {String.to_charlist(url), []}
 
-    case :httpc.request(:get, {String.to_charlist(url), []}, options, body_format: :binary) do
+    case :httpc.request(:get, request, options, [body_format: :binary], profile(proxy)) do
       {:ok, {{_, 200, _}, _, body}} -> {:ok, body}
       {:ok, {{_, status, _}, _, _}} -> {:error, "#{url} answered with status #{status}"}
       {:error, reason} -> {:error, "#{url} could not be downloaded: #{inspect(reason)}"}
     end
+  end
+
+  # Settings for a proxy belong to a profile of `:httpc`. That of others stays as it is.
+  defp profile(nil), do: :default
+
+  defp profile(%{address: address}) do
+    # Another module may have started it.
+    _ = :inets.start(:httpc, profile: :hemoplague)
+    :ok = :httpc.set_options([proxy: {address, []}, https_proxy: {address, []}], :hemoplague)
+    :hemoplague
   end
 
   # ---- For authors ----

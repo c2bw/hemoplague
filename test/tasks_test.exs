@@ -34,6 +34,15 @@ defmodule Hemoplague.TasksTest do
     end
   end
 
+  if :os.type() == {:unix, :linux} do
+    test "the name of this system is a target without a C compiler named", %{tmp_dir: tmp_dir} do
+      app = Consumer.create!(tmp_dir)
+      {:ok, target} = Hemoplague.Precompiled.target()
+      env = [{"HEMOPLAGUE_TARGET", target}, {"CC", nil}]
+      assert {"42", _, 0} = Consumer.run(app, "IO.puts Consumer.add(20, 22)", env)
+    end
+  end
+
   test "CC can have arguments, and a target decides the build", %{tmp_dir: tmp_dir} do
     app = Consumer.create!(tmp_dir)
 

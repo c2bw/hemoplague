@@ -68,6 +68,35 @@ defmodule Hemoplague.PrecompiledTest do
     assert {"42", output, 0} = Consumer.run(app, "IO.puts Consumer.add(20, 22)")
     refute output =~ "Compiling"
 
+    # For another system, without a compiler for it. The content does not matter here.
+    other = Enum.find(["aarch64-linux-gnu", "x86_64-linux-gnu"], &(&1 != target))
+    other_name = String.replace(name, target, other)
+    File.cp!(Path.join([www, "v1", name]), Path.join([www, "v1", other_name]))
+    assert {_, 0} = Consumer.mix(app, ["hemoplague.precompile", "--checksums", "../www/v1"])
+    user = fresh.("cache3")
+    for_other = [{"HEMOPLAGUE_TARGET", other} | user]
+    assert {output, 0} = Consumer.mix(app, ["compile"], for_other)
+    assert output =~ "/v1/#{other_name}"
+    assert {output, 0} = Consumer.mix(app, ["compile"], for_other)
+    refute output =~ "Downloading"
+    # Another target needs another file.
+    assert {output, 0} = Consumer.mix(app, ["compile"], user)
+    assert output =~ "/v1/#{name}"
+
+    # Through a proxy, which is the only one that knows the file.
+    proxy = proxy!(File.read!(Path.join([www, "v1", name])))
+    address = "http://me:secret@127.0.0.1:#{proxy}"
+    user = [{"HTTP_PROXY", address}, {"http_proxy", nil}, {"NO_PROXY", nil}, {"no_proxy", nil}]
+    assert {output, 0} = Consumer.mix(app, ["compile"], user ++ fresh.("cache4"))
+    assert output =~ "Downloading"
+    assert_received {:proxy, "GET http://127.0.0.1:" <> _ = request}
+    assert request =~ ~r/proxy-authorization: Basic #{Base.encode64("me:secret")}/i
+
+    code = ~s|IO.inspect(elem(Hemoplague.Precompiled.download("https://example.invalid/a"), 0))|
+    user = [{"HTTPS_PROXY", address}, {"https_proxy", nil}] ++ user
+    assert {":error", _, 0} = Consumer.run(app, code, user)
+    assert_received {:proxy, "CONNECT example.invalid:443" <> _}
+
     # A file that is not the published one.
     artifact = Path.join([www, "v1", name])
     original = File.read!(artifact)
@@ -92,6 +121,68 @@ defmodule Hemoplague.PrecompiledTest do
     assert {"-2", output, 0} = Consumer.run(app, "IO.puts Consumer.add(20, 22)")
     assert output =~ "Compiling Blood for Consumer"
     :inets.stop(:httpd, server)
+  end
+
+  # Answers each request with `body`, and sends it to the test.
+  defp proxy!(body) do
+    test = self()
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+
+    spawn_link(fn ->
+      for _ <- Stream.cycle([:ok]) do
+        {:ok, socket} = :gen_tcp.accept(listener)
+        send(test, {:proxy, request(socket, "")})
+
+        head =
+          "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: #{byte_size(body)}\r\n\r\n"
+
+        :gen_tcp.send(socket, [head, body])
+        :gen_tcp.close(socket)
+      end
+    end)
+
+    {:ok, port} = :inet.port(listener)
+    port
+  end
+
+  defp request(socket, text) do
+    if text =~ "\r\n\r\n" do
+      text
+    else
+      {:ok, more} = :gen_tcp.recv(socket, 0)
+      request(socket, text <> more)
+    end
+  end
+
+  test "the settings for a proxy" do
+    settings = &Precompiled.proxy(&1, fn name -> &2[name] end)
+    assert settings.("https://a.b/c", %{}) == {:ok, nil}
+    assert settings.("https://a.b/c", %{"HTTP_PROXY" => "http://p:1"}) == {:ok, nil}
+    assert settings.("https://a.b/c", %{"HTTPS_PROXY" => ""}) == {:ok, nil}
+
+    assert settings.("https://a.b/c", %{"https_proxy" => "p:3128"}) ==
+             {:ok, %{address: {~c"p", 3128}, auth: nil}}
+
+    assert settings.("http://a.b/c", %{"HTTP_PROXY" => "http://u%40x:y:z@p:8080/"}) ==
+             {:ok, %{address: {~c"p", 8080}, auth: {~c"u@x", ~c"y:z"}}}
+
+    assert {:error, message} = settings.("http://a.b/c", %{"HTTP_PROXY" => "http://"})
+    assert message =~ "HTTP_PROXY"
+
+    for {no_proxy, direct?} <- [
+          {"*", true},
+          {"x.y, a.b", true},
+          {".b", true},
+          {"*.b", true},
+          {"b", true},
+          {"a.b:443", true},
+          {"x.a.b", false},
+          {".a.b.c", false},
+          {"", false}
+        ] do
+      env = %{"HTTPS_PROXY" => "http://p:1", "NO_PROXY" => no_proxy}
+      assert {no_proxy, settings.("https://a.b/c", env) == {:ok, nil}} == {no_proxy, direct?}
+    end
   end
 
   test "targets" do

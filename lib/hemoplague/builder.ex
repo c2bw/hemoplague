@@ -101,7 +101,7 @@ defmodule Hemoplague.Builder do
     path = Path.join(Mix.Project.compile_path(), name <> ".so")
     if not File.regular?(path), do: install!(so, path)
     prune(build, name)
-    {name, {:precompiled, Precompiled.source_digest(build)}}
+    {name, {:precompiled, {Precompiled.source_digest(build), Precompiled.wanted()}}}
   end
 
   defp prune(build, name) do
@@ -112,7 +112,7 @@ defmodule Hemoplague.Builder do
 
   @doc "Whether something changed since `build!/4` returned `{name, environment}`."
   def stale?(%__MODULE__{} = build, {name, {:precompiled, source}}) do
-    Precompiled.source_digest(build) != source or
+    {Precompiled.source_digest(build), Precompiled.wanted()} != source or
       not File.regular?(Path.join(Mix.Project.compile_path(), name <> ".so"))
   end
 

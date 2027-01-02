@@ -2,6 +2,15 @@
 
 Until 1.0, minor versions may change the API. Such changes are listed here.
 
+## Unreleased
+
+- An argument with both a resource and a type that contains itself is no longer refused for having too many levels. Before, that could happen with any value, depending on the thread.
+- The typespec of types that contain each other, such as those of a syntax tree, has `term()` where one of them is inside another. Before, it listed every way from one to another, which could make the compiler take very long.
+- With `:target` or `HEMOPLAGUE_TARGET`, precompiled libraries are those for that system. Before, they were those for the system of the build.
+- `HEMOPLAGUE_TARGET` can name the system of the build itself without a C compiler in `CC`, also on Linux with glibc.
+- Precompiled libraries are downloaded through the proxy in `HTTPS_PROXY` or `HTTP_PROXY`, except from hosts in `NO_PROXY`.
+- A wrong argument is no longer reported as having too many levels because a variant of an `:untagged` enum before it had.
+
 ## 0.1.7 (2027-01-01)
 
 - A `[u8]` in a result that is a part of a `[u8]` argument is no longer copied, also in lists, tuples, structs and enums. Elixir gets a part of the original binary, as from `binary_part/3`. Such a part keeps the whole binary in memory: use `:binary.copy/1` if you hold a small one for long. Parts of up to 64 bytes are still copied.

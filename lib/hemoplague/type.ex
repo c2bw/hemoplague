@@ -73,6 +73,17 @@ defmodule Hemoplague.Type do
 
   def recursive?(_, _), do: false
 
+  @doc "`types` without this one and those that contain each other with it, which a description leaves out."
+  def outside({_, name} = type, types) do
+    around =
+      for {_, other} = inner <- type |> children(types) |> closure(types),
+          is_map_key(types, other),
+          type in (inner |> children(types) |> closure(types)),
+          do: other
+
+    Map.drop(types, [name | around])
+  end
+
   @doc "These types and all that are inside of them, each once."
   def closure(found, types), do: closure(found, types, [])
   defp closure([], _, seen), do: Enum.reverse(seen)
@@ -190,7 +201,11 @@ defmodule Hemoplague.Type do
   def describe({:enum, name}, types) when not is_map_key(types, name), do: "a #{name}"
 
   def describe({:enum, name}, types) do
-    inside = Map.delete(types, name)
+    # Structs are not described further.
+    inside =
+      Map.filter(types, fn {other, %{kind: kind}} ->
+        kind != :enum or is_map_key(outside({:enum, name}, types), other)
+      end)
 
     variants =
       Enum.map_join(types[name].variants, ", ", fn
@@ -250,7 +265,7 @@ defmodule Hemoplague.Type do
     do: quote(do: term())
 
   def spec({:struct, name}, all) do
-    types = Map.delete(all, name)
+    types = outside({:struct, name}, all)
 
     case all[name] do
       %{fields: [], atom: atom} ->
@@ -265,7 +280,7 @@ defmodule Hemoplague.Type do
   end
 
   def spec({:enum, name}, all) do
-    types = Map.delete(all, name)
+    types = outside({:enum, name}, all)
 
     all[name].variants
     |> Enum.map(fn

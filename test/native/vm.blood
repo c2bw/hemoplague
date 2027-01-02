@@ -58,3 +58,8 @@ pub fn total(data: [u8]) -> u64 {
     for x in data { sum += x.to_u64() }
     sum
 }
+
+pub enum Tree { Leaf(i64), Node(Vec<Tree>) }
+/// Untagged. A tree that is too deep is still a term.
+pub enum Guess { Known(Tree), Unknown(beam.Term) }
+pub fn known(x: Guess, names: Vec<str>) -> bool { match x { .Known(_) => names.len() > 0, .Unknown(_) => false } }

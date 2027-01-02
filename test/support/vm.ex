@@ -10,7 +10,7 @@ defmodule Hemoplague.Test.Vm do
     source: "test/native/vm.blood",
     discover: true,
     structs: %{"vm.NotFound" => Hemoplague.Test.NotFound},
-    untagged: ["vm.Scalar"]
+    untagged: ["vm.Scalar", "vm.Guess"]
 
   native :find!, function: "find", raise: true
   native :check!, function: "check", raise: true

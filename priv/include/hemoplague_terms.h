@@ -487,6 +487,9 @@ void hp_term_wrong_at(uint64_t env, uint32_t kind, uint64_t value, uint32_t expe
 /* After a variant without a tag was tried, and another may fit. */
 void hp_term_right(void) { hp_place[0] = '\0'; }
 
+/* After another did fit, so that the depth of the first is no error. */
+void hp_term_fits(void) { hp_too_deep = false; }
+
 /* ---- Levels of types that contain themselves ---- */
 
 #define HP_MAX_LEVELS 64

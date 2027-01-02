@@ -46,18 +46,25 @@ defmodule Hemoplague.Toolchain do
 
   @doc "The system to build for, or nil for this one."
   def target do
+    with {:ok, target} when target != nil <- chosen_target() do
+      if cc_configured() || {:ok, target} == Hemoplague.Precompiled.target(),
+        do: {:ok, target},
+        else:
+          {:error,
+           "to build for #{target}, name a C compiler for that system: set the environment " <>
+             "variable CC or `config :hemoplague, cc: ...`"}
+    else
+      {:ok, nil} -> {:ok, musl()}
+      error -> error
+    end
+  end
+
+  @doc "The system that the user names, or nil. Nothing says yet that it can be built for."
+  def chosen_target do
     case Application.get_env(:hemoplague, :target) ||
            presence(System.get_env("HEMOPLAGUE_TARGET")) do
-      nil ->
-        {:ok, musl()}
-
-      target when target in @targets ->
-        if cc_configured() || target == musl(),
-          do: {:ok, target},
-          else:
-            {:error,
-             "to build for #{target}, name a C compiler for that system: set the environment " <>
-               "variable CC or `config :hemoplague, cc: ...`"}
+      target when target in [nil | @targets] ->
+        {:ok, target}
 
       other ->
         {:error, "the target must be one of #{Enum.join(@targets, ", ")}, got: #{inspect(other)}"}
